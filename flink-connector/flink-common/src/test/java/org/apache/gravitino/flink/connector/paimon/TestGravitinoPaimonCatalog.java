@@ -18,12 +18,15 @@
  */
 package org.apache.gravitino.flink.connector.paimon;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
@@ -47,6 +50,7 @@ import org.apache.gravitino.credential.SupportsCredentials;
 import org.apache.gravitino.flink.connector.DefaultPartitionConverter;
 import org.apache.gravitino.flink.connector.catalog.BaseCatalog;
 import org.apache.gravitino.flink.connector.utils.CatalogCompat;
+import org.apache.gravitino.flink.connector.utils.ResinkSecrets;
 import org.apache.gravitino.rel.Table;
 import org.apache.gravitino.rel.TableCatalog;
 import org.apache.gravitino.rel.expressions.transforms.Transforms;
@@ -56,6 +60,7 @@ import org.apache.paimon.flink.FlinkCatalog;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /**
  * Unit tests for the {@code enrichCatalogTable} hook introduced in {@link BaseCatalog} and its
@@ -618,7 +623,10 @@ public abstract class TestGravitinoPaimonCatalog {
         "oss-secret", catalog.capturedHadoopConf.get(PaimonConstants.OSS_SECRET_KEY));
   }
 
-  /** Verifies that Paimon native storage options are moved to Hadoop configuration. */
+  /**
+   * Verifies that Paimon native storage options are moved to Hadoop configuration and, for an S3
+   * warehouse, handed back to Paimon's options (paimon-s3 reads only those); the aliases are not.
+   */
   @Test
   public void testOpenMovesPaimonStorageOptionsToHadoopConf() {
     Catalog mockCatalog = catalogWithCredentials();
@@ -633,9 +641,11 @@ public abstract class TestGravitinoPaimonCatalog {
     CapturingPaimonCatalog catalog = new CapturingPaimonCatalog(options, mockCatalog);
     catalog.open();
 
-    Assertions.assertFalse(catalog.capturedOptions.containsKey(PaimonConstants.S3_ENDPOINT));
-    Assertions.assertFalse(catalog.capturedOptions.containsKey(PaimonConstants.S3_ACCESS_KEY));
-    Assertions.assertFalse(catalog.capturedOptions.containsKey(PaimonConstants.S3_SECRET_KEY));
+    Assertions.assertEquals(
+        "s3-endpoint", catalog.capturedOptions.get(PaimonConstants.S3_ENDPOINT));
+    Assertions.assertEquals("s3-key", catalog.capturedOptions.get(PaimonConstants.S3_ACCESS_KEY));
+    Assertions.assertEquals(
+        "s3-secret", catalog.capturedOptions.get(PaimonConstants.S3_SECRET_KEY));
     Assertions.assertFalse(catalog.capturedOptions.containsKey("s3.access.key"));
     Assertions.assertFalse(catalog.capturedOptions.containsKey("s3.secret.key"));
     Assertions.assertEquals("s3-endpoint", catalog.capturedHadoopConf.get("fs.s3a.endpoint"));
@@ -657,6 +667,81 @@ public abstract class TestGravitinoPaimonCatalog {
         "jdbc-user", catalog.capturedOptions.get(PaimonConstants.PAIMON_JDBC_USER));
     Assertions.assertEquals(
         "jdbc-password", catalog.capturedOptions.get(PaimonConstants.PAIMON_JDBC_PASSWORD));
+  }
+
+  /**
+   * Verifies that a store-loaded catalog of a workspace gets its hidden secrets from the secrets
+   * directory, only in the inner catalog's options, and that the S3 keys reach Paimon's options.
+   */
+  @Test
+  public void testOpenResolvesHiddenSecretsOfTenantCatalog(@TempDir Path secretsDir)
+      throws Exception {
+    Files.write(secretsDir.resolve("paimon_acme_jdbc_password"), "jdbc-pw\n".getBytes(UTF_8));
+    Files.write(secretsDir.resolve("paimon_acme_s3_access_key_id"), "ak".getBytes(UTF_8));
+    Files.write(secretsDir.resolve("paimon_acme_s3_secret_access_key"), "sk".getBytes(UTF_8));
+    Map<String, String> options = tenantS3Options();
+
+    CapturingPaimonCatalog catalog = new CapturingPaimonCatalog(options, catalogWithCredentials());
+    withSecretsDir(secretsDir, catalog::open);
+
+    Assertions.assertEquals(
+        "jdbc-pw", catalog.capturedOptions.get(PaimonConstants.PAIMON_JDBC_PASSWORD));
+    Assertions.assertEquals("ak", catalog.capturedOptions.get(PaimonConstants.S3_ACCESS_KEY));
+    Assertions.assertEquals("sk", catalog.capturedOptions.get(PaimonConstants.S3_SECRET_KEY));
+    Assertions.assertEquals(
+        "http://rustfs:9000", catalog.capturedOptions.get(PaimonConstants.S3_ENDPOINT));
+    Assertions.assertEquals("paimon_acme", catalog.capturedOptions.get("catalog-key"));
+    Assertions.assertFalse(catalog.capturedOptions.containsKey(PaimonSecrets.TENANT));
+    Assertions.assertEquals("ak", catalog.capturedHadoopConf.get("fs.s3a.access.key"));
+    // The connector's own options, which the catalog store sees, never hold a secret.
+    Assertions.assertFalse(options.containsValue("jdbc-pw"));
+    Assertions.assertFalse(options.containsValue("ak"));
+    Assertions.assertFalse(options.containsValue("sk"));
+  }
+
+  /** Verifies that a missing secret file fails open with the reference and the catalog named. */
+  @Test
+  public void testOpenFailsOnMissingSecret(@TempDir Path secretsDir) throws Exception {
+    Files.write(secretsDir.resolve("paimon_acme_jdbc_password"), "jdbc-pw".getBytes(UTF_8));
+    CapturingPaimonCatalog catalog =
+        new CapturingPaimonCatalog(tenantS3Options(), catalogWithCredentials());
+
+    CatalogException e =
+        Assertions.assertThrows(
+            CatalogException.class, () -> withSecretsDir(secretsDir, catalog::open));
+    Assertions.assertTrue(e.getMessage().contains("'test-paimon'"), e.getMessage());
+    Assertions.assertTrue(e.getMessage().contains("paimon_acme_s3_access_key_id"), e.getMessage());
+    Assertions.assertTrue(e.getMessage().contains("s3-access-key-id"), e.getMessage());
+    Assertions.assertFalse(e.getMessage().contains("jdbc-pw"), e.getMessage());
+    Assertions.assertNull(catalog.capturedOptions);
+  }
+
+  // Options as the catalog store hands them over for a platform-made workspace catalog.
+  private static Map<String, String> tenantS3Options() {
+    Map<String, String> options = new HashMap<>();
+    options.put("metastore", "jdbc");
+    options.put("uri", "jdbc:postgresql://postgres:5432/paimon");
+    options.put("jdbc.user", "paimon");
+    options.put("warehouse", "s3://warehouse/paimon/acme/");
+    options.put(PaimonConstants.S3_ENDPOINT, "http://rustfs:9000");
+    options.put("s3.path.style.access", "true");
+    options.put("catalog-key", "paimon_acme");
+    options.put(PaimonSecrets.TENANT, "acme");
+    return options;
+  }
+
+  private static void withSecretsDir(Path dir, Runnable action) {
+    String previous = System.getProperty(ResinkSecrets.SECRETS_DIR_PROPERTY);
+    System.setProperty(ResinkSecrets.SECRETS_DIR_PROPERTY, dir.toString());
+    try {
+      action.run();
+    } finally {
+      if (previous == null) {
+        System.clearProperty(ResinkSecrets.SECRETS_DIR_PROPERTY);
+      } else {
+        System.setProperty(ResinkSecrets.SECRETS_DIR_PROPERTY, previous);
+      }
+    }
   }
 
   private static Catalog catalogWithCredentials(Credential... credentials) {

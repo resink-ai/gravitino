@@ -118,7 +118,7 @@ catalog, with no Gravitino wrapper; tables come from the Fluss coordinator as be
   the user is the tenant and the secret file is `fluss_<tenant>`; without it, the stored user and
   reference. The file is `<dir>/<ref>`, `dir` from `RESINK_SECRETS_DIR` (default
   `/run/secrets/resink`; the system property `resink.secrets.dir` overrides it, for tests). The
-  reference must be a plain name; the error for a missing file names the reference only. An inline
+  reference must be a plain name; the error for a missing file names the reference and the option, never the value (`utils/ResinkSecrets`, shared with section 7). An inline
   password or JAAS config in the options is refused. The directory must be mounted into the Flink
   and SQL Gateway containers (stage 2A).
 - Lake options (`iceberg.*` with a token) are out of scope: lake reads stay on today's per-session
@@ -160,8 +160,63 @@ catalog), `TestResinkProviderMappingFlink23`.
 **Resink only** for now. The provider and the mapping could be proposed upstream as a new catalog
 kind, which is a larger discussion than the other items.
 
+## 7. `lakehouse-paimon` on S3 through the catalog store
+
+A Paimon catalog loaded from the store listed tables but could not read them:
+`UnsupportedSchemeException: Could not find a file io implementation for scheme 's3'`. Three
+changes, all in `paimon/`:
+
+1. **S3 options stay in Paimon's options.** Upstream moves `s3.endpoint`, `s3.access-key` and
+   `s3.secret-key` into the Hadoop configuration. That suits `hadoop-aws`, but Paimon's own S3 file
+   IO (`paimon-s3`, which the stack's Flink carries) reads only the catalog options, and its loader
+   is picked only when `s3.access-key` and `s3.secret-key` are among them.
+   `GravitinoPaimonCatalog.copyS3OptionsBackToPaimonOptions` hands them back for `s3://` and
+   `s3a://` warehouses, as upstream already does for OSS. This alone is the cause of the live
+   failure: Gravitino vends the keys (below), and the connector moved them out of Paimon's sight.
+2. **`gravitino.bypass.*` reaches Paimon.** `PaimonPropertiesConverter` dropped every property
+   without a mapping, including the platform's `gravitino.bypass.catalog-key` (the workspace's rows
+   in the shared JDBC database), `gravitino.bypass.s3.path.style.access` (RustFS) and
+   `gravitino.bypass.cache-enabled`. It now strips the prefix, as the provider does on the server.
+3. **The hidden secrets from the secrets directory.** Gravitino never returns `jdbc-password`,
+   `s3-access-key-id` and `s3-secret-access-key`. `PaimonSecrets` fills them into the inner catalog's
+   options from the directory of section 5 (`utils/ResinkSecrets`, shared with the fluss factory):
+   - with `resink.tenant` (every platform workspace catalog): the files
+     `paimon_<tenant>_jdbc_password`, `paimon_<tenant>_s3_access_key_id` and
+     `paimon_<tenant>_s3_secret_access_key`, and any reference property is ignored;
+   - without it: the files named by the catalog properties `jdbc-password.ref`,
+     `s3-access-key-id.ref` and `s3-secret-access-key.ref`.
+
+   A secret is read only where Paimon needs it: the JDBC password with `metastore=jdbc`, the keys
+   with an S3 warehouse. A value already in the options (from `CREATE CATALOG`) is kept, and
+   credentials Gravitino vends win over the files. A missing file fails `open()` with the catalog,
+   the reference and the property named, never the value. Resolved values exist only in the inner
+   catalog's options; they are not stored in Gravitino or in the store's descriptor, and not
+   logged by the connector.
+
+**Credential vending.** With no `credential-providers` property, Gravitino's
+`BaseCatalog.propertiesWithCredentialProviders` detects providers from the hidden properties. It
+then returns the S3 keys (`s3-secret-key`) and the JDBC user and password (`jdbc-user-password`)
+from `GET .../objects/catalog/<name>/credentials` to any user who can use the catalog, and the
+Paimon and Iceberg connectors apply them. The secrets files are the source where vending supplies
+nothing: a catalog whose `credential-providers` names other providers, or a server with vending
+off.
+
+**Iceberg:** no gap today. `lakehouse-iceberg` hides the same three properties, but the Iceberg
+connector applies the vended credentials, and Iceberg's `S3FileIO` reads them from the catalog
+properties. Checked on the stack with the merged connector (4296c18): an Iceberg JDBC catalog on S3
+reads and writes through the store. Without vending it would need the same resolution; not done.
+
+Tests: `TestPaimonSecrets` (tenant rule, reference properties, inline values kept, only needed
+secrets read, missing file, a reference cannot leave the directory), `TestPaimonPropertiesConverter`
+(bypass and references), `TestGravitinoPaimonCatalog` (open resolves into the inner options only;
+the S3 options reach Paimon; a missing file fails open), run in every Flink version module.
+
+**Upstreamable:** items 1 and 2 (a `paimon-s3` warehouse fails upstream the same way, and the
+dropped bypass properties are an upstream gap). Item 3 is resink only.
+
 ## Not upstreamable as is
 
 - The secrets and `COSTokenCredential` stubs (section 1): they exist only because the base is
   1.3.1.
 - The `fluss` pass-through (section 5): the `fluss` provider is the fork's.
+- The Paimon secrets resolution (section 7, item 3): the platform's secrets layout.

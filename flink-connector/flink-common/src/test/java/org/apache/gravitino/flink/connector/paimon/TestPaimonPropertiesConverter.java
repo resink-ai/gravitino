@@ -49,6 +49,39 @@ public class TestPaimonPropertiesConverter {
   }
 
   @Test
+  public void testBypassAndSecretReferencesReachFlink() {
+    Map<String, String> catalogProperties =
+        ImmutableMap.<String, String>builder()
+            .put(PaimonConstants.CATALOG_BACKEND, "jdbc")
+            .put(PaimonConstants.WAREHOUSE, "s3://warehouse/paimon/acme/")
+            .put("s3-endpoint", "http://rustfs:9000")
+            .put("gravitino.bypass.catalog-key", "paimon_acme")
+            .put("gravitino.bypass.s3.path.style.access", "true")
+            .put("gravitino.bypass.", "ignored")
+            .put(PaimonSecrets.TENANT, "acme")
+            .put(PaimonSecrets.JDBC_PASSWORD_REF, "lake_jdbc")
+            .put(PaimonSecrets.S3_ACCESS_KEY_REF, "lake_ak")
+            .put(PaimonSecrets.S3_SECRET_KEY_REF, "lake_sk")
+            .put("resink.managed-by", "resink-platform")
+            .build();
+
+    Map<String, String> flink = CONVERTER.toFlinkCatalogProperties(catalogProperties);
+
+    Assertions.assertEquals("paimon_acme", flink.get("catalog-key"));
+    Assertions.assertEquals("true", flink.get("s3.path.style.access"));
+    Assertions.assertEquals("http://rustfs:9000", flink.get(PaimonConstants.S3_ENDPOINT));
+    Assertions.assertEquals("acme", flink.get(PaimonSecrets.TENANT));
+    Assertions.assertEquals("lake_jdbc", flink.get(PaimonSecrets.JDBC_PASSWORD_REF));
+    Assertions.assertEquals("lake_ak", flink.get(PaimonSecrets.S3_ACCESS_KEY_REF));
+    Assertions.assertEquals("lake_sk", flink.get(PaimonSecrets.S3_SECRET_KEY_REF));
+    Assertions.assertFalse(flink.containsKey("resink.managed-by"));
+    Assertions.assertFalse(flink.containsKey(""));
+    // CREATE CATALOG keeps the references under their own names.
+    Assertions.assertEquals(
+        PaimonSecrets.TENANT, CONVERTER.transformPropertyToGravitinoCatalog(PaimonSecrets.TENANT));
+  }
+
+  @Test
   public void testToPaimonJdbcCatalog() {
     String testUser = "testUser";
     String testPassword = "testPassword";
