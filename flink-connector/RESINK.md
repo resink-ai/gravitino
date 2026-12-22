@@ -97,3 +97,26 @@ against `FakeGravitinoServer`, which answers per bearer token and returns 403 fo
 granted.
 
 **Upstreamable:** yes, the singleton is an upstream limitation for any multi-session gateway.
+
+## 5. `fluss` pass-through
+
+The fork's `fluss` provider (`catalogs/catalog-fluss`) appears in Flink as Fluss's own Flink
+catalog, with no Gravitino wrapper; tables come from the Fluss coordinator as before.
+
+- `fluss/FlussPropertiesConverter` keeps only `bootstrap.servers`, `client.security.protocol`,
+  `client.security.sasl.mechanism`, `client.security.sasl.username`,
+  `client.security.sasl.password.ref` and `resink.tenant`, with type `gravitino-fluss`.
+- `fluss/GravitinoFlussCatalogFactory` (`gravitino-fluss`, provider `fluss`, SPI in `v2.3`)
+  resolves the password when the Flink catalog is created and hands the options to Flink's
+  `type=fluss` factory. So the catalog descriptor only ever holds the reference.
+- The password rule is the provider's (`FlussSecrets`, `FlussIdentity`): with `resink.tenant`,
+  the user is the tenant and the secret file is `fluss_<tenant>`; without it, the stored user and
+  reference. The file is `<dir>/<ref>`, `dir` from `RESINK_SECRETS_DIR` (default
+  `/run/secrets/resink`; the system property `resink.secrets.dir` overrides it, for tests). The
+  reference must be a plain name; the error for a missing file names the reference only. An inline
+  password or JAAS config in the options is refused. The directory must be mounted into the Flink
+  and SQL Gateway containers (stage 2A).
+- Lake options (`iceberg.*` with a token) are out of scope: lake reads stay on today's per-session
+  `CREATE CATALOG` path.
+
+**Resink only** (the `fluss` provider and its secret rule are the fork's).

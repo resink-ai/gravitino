@@ -27,3 +27,4 @@ org.apache.gravitino.flink.connector.iceberg.GravitinoIcebergCatalogFactoryFlink
 org.apache.gravitino.flink.connector.jdbc.mysql.GravitinoMysqlJdbcCatalogFactoryFlink23
 org.apache.gravitino.flink.connector.jdbc.postgresql.GravitinoPostgresJdbcCatalogFactoryFlink23
 org.apache.gravitino.flink.connector.store.GravitinoCatalogStoreFactory
+org.apache.gravitino.flink.connector.fluss.GravitinoFlussCatalogFactory
