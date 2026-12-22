@@ -10,8 +10,13 @@ upstream main, and which of them could be proposed upstream. The owner decides w
 | Change | Where |
 | --- | --- |
 | `flink-common` replaced by upstream main's | `flink-common/` |
-| `v1.19` and `v1.20` replaced by upstream main's; `v1.18` removed (upstream dropped it, and upstream's `flink-common` no longer compiles against 1.18) | `v1.19/`, `v1.20/`, `settings.gradle.kts`, `.github/workflows/*` |
+| `v1.19` and `v1.20` replaced by upstream main's; `v1.18` removed (upstream dropped it, and upstream's `flink-common` no longer compiles against 1.18) | `v1.19/`, `v1.20/`, `settings.gradle.kts` |
 | New `v2.3` module: a copy of upstream's `v2.2` with classes renamed `*Flink23`, Flink 2.3.0, `iceberg-flink-runtime-2.3` 1.12.0, `paimon-flink-2.2` 1.4.1 (no Paimon build for Flink 2.3 exists yet), JDBC connector `4.1.0-2.2` | `v2.3/`, `gradle/libs.versions.toml` |
+
+The GitHub workflows are left as on `resink`: `flink-integration-test-action.yml`,
+`backend-integration-test-action.yml`, `trino-integration-test-action.yml` and
+`trino-multi-version-test-action.yml` still name the removed `flink-1.18` module, and none of them
+runs on the fork. Replace those references with `2.3` if the fork ever enables them.
 
 Stubs for gaps between upstream main and the 1.3.1 server and client:
 
