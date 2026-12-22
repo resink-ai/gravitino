@@ -18,14 +18,18 @@
  */
 package org.apache.gravitino.flink.connector.catalog;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Preconditions;
 import com.google.common.base.Strings;
 import com.google.common.collect.Maps;
 import com.google.common.collect.Sets;
 import java.security.PrivilegedAction;
 import java.util.Arrays;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.gravitino.Catalog;
@@ -42,6 +46,8 @@ import org.slf4j.LoggerFactory;
 public class GravitinoCatalogManager {
 
   private static final Logger LOG = LoggerFactory.getLogger(GravitinoCatalogManager.class);
+  private static final Pattern SECRET_KEY_PATTERN =
+      Pattern.compile("password|secret|token|credential|jaas");
   private static GravitinoCatalogManager gravitinoCatalogManager;
 
   private volatile boolean isClosed = false;
@@ -73,11 +79,13 @@ public class GravitinoCatalogManager {
       this.gravitinoClient = buildOAuthClient(gravitinoUri, clientConfig, requestHeaders);
     } else if (GravitinoCatalogStoreFactoryOptions.BASIC.equalsIgnoreCase(authType)) {
       this.gravitinoClient = buildBasicClient(gravitinoUri, clientConfig, requestHeaders);
+    } else if (GravitinoCatalogStoreFactoryOptions.JWT.equalsIgnoreCase(authType)) {
+      this.gravitinoClient = buildJwtClient(gravitinoUri, clientConfig, requestHeaders);
     } else {
       if (authType != null) {
         throw new IllegalArgumentException(
             String.format(
-                "Unsupported auth type '%s'. Only OAUTH and BASIC are supported; leave %s unset to"
+                "Unsupported auth type '%s'. Only OAUTH2, BASIC and JWT are supported; leave %s unset to"
                     + " use Flink Kerberos settings (or simple auth if security is disabled).",
                 authType, GravitinoCatalogStoreFactoryOptions.AUTH_TYPE));
       }
@@ -125,7 +133,7 @@ public class GravitinoCatalogManager {
               "Creating GravitinoCatalogManager with different configuration is not supported. "
                   + "Current singleton %s. "
                   + "Creating with gravitinoUri=%s, metalakeName=%s, gravitinoClientConfig=%s",
-              gravitinoCatalogManager, gravitinoUri, metalakeName, gravitinoClientConfig));
+              gravitinoCatalogManager, gravitinoUri, metalakeName, redact(gravitinoClientConfig)));
     }
     return gravitinoCatalogManager;
   }
@@ -244,7 +252,7 @@ public class GravitinoCatalogManager {
         + metalakeName
         + '\''
         + ", gravitinoClientConfig="
-        + gravitinoClientConfig
+        + redact(gravitinoClientConfig)
         + '}';
   }
 
@@ -261,6 +269,42 @@ public class GravitinoCatalogManager {
     return gravitinoCatalogManager.gravitinoUri.equals(gravitinoUri)
         && gravitinoCatalogManager.metalakeName.equals(metalakeName)
         && gravitinoCatalogManager.gravitinoClientConfig.equals(gravitinoClientConfig);
+  }
+
+  /**
+   * Returns a copy of a client config whose secret values (passwords, tokens, credentials, secrets,
+   * request headers) are replaced by {@code ******}, for logs and error messages.
+   *
+   * @param config the Gravitino client config
+   * @return the redacted copy
+   */
+  @VisibleForTesting
+  static Map<String, String> redact(Map<String, String> config) {
+    Map<String, String> redacted = new TreeMap<>();
+    for (Map.Entry<String, String> entry : config.entrySet()) {
+      String key = entry.getKey();
+      String lower = key.toLowerCase(Locale.ROOT);
+      boolean secret =
+          key.startsWith(GravitinoCatalogStoreFactoryOptions.GRAVITINO_CLIENT_REQUEST_HEADER_PREFIX)
+              || (SECRET_KEY_PATTERN.matcher(lower).find() && !lower.endsWith("file"));
+      redacted.put(key, secret ? "******" : entry.getValue());
+    }
+    return redacted;
+  }
+
+  private static GravitinoAdminClient buildJwtClient(
+      String gravitinoUri, Map<String, String> config, Map<String, String> requestHeaders) {
+    JwtTokenProvider provider = JwtTokenProvider.fromConfig(config);
+    // Strip auth keys from a copy, as for basic and OAuth2, so they are not passed to the client.
+    Map<String, String> clientConfig = Maps.newHashMap(config);
+    clientConfig.remove(GravitinoCatalogStoreFactoryOptions.AUTH_TYPE);
+    clientConfig.remove(GravitinoCatalogStoreFactoryOptions.JWT_TOKEN);
+    clientConfig.remove(GravitinoCatalogStoreFactoryOptions.JWT_TOKEN_FILE);
+    return GravitinoAdminClient.builder(gravitinoUri)
+        .withOAuth(provider)
+        .withHeaders(requestHeaders)
+        .withClientConfig(clientConfig)
+        .build();
   }
 
   private static GravitinoAdminClient buildBasicClient(

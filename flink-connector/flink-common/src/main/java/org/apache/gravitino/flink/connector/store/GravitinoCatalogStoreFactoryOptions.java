@@ -97,6 +97,15 @@ public class GravitinoCatalogStoreFactoryOptions {
   public static final String OAUTH2 = "oauth2";
   public static final String BASIC = "basic";
 
+  /** Auth type for a pre-minted bearer JWT, sent with no token server (resink fork). */
+  public static final String JWT = "jwt";
+
+  /** The JWT itself, inline. Prefer {@link #JWT_TOKEN_FILE}. */
+  public static final String JWT_TOKEN = "gravitino.client.jwt.token";
+
+  /** A file holding the JWT; read on every request so a rotated token is picked up. */
+  public static final String JWT_TOKEN_FILE = "gravitino.client.jwt.tokenFile";
+
   // Basic auth config keys
   public static final String BASIC_USERNAME = "gravitino.client.basic.username";
   public static final String BASIC_PASSWORD = "gravitino.client.basic.password";

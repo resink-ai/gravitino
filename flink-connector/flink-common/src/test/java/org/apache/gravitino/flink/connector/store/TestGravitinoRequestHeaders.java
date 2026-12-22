@@ -49,7 +49,9 @@ public class TestGravitinoRequestHeaders {
     "basic,false",
     "basic,true",
     "oauth2,false",
-    "oauth2,true"
+    "oauth2,true",
+    "jwt,false",
+    "jwt,true"
   })
   @SuppressWarnings("deprecation")
   void testRequestHeaders(String authType, boolean customHeaders) throws Exception {
@@ -104,6 +106,10 @@ public class TestGravitinoRequestHeaders {
         conf.setString(prefix + "client.oauth2.tokenPath", "oauth/token");
         conf.setString(prefix + "client.oauth2.scope", "test");
       }
+      if ("jwt".equals(authType)) {
+        conf.setString(prefix + "client.auth.type", "jwt");
+        conf.setString(prefix + "client.jwt.token", "test-jwt");
+      }
       if (customHeaders) {
         conf.setString(prefix + "client.request.header.Authorization", "custom-auth");
         conf.setString(prefix + "client.request.header.X-Job-Id", "job-123");
@@ -129,6 +135,8 @@ public class TestGravitinoRequestHeaders {
           assertEquals("Basic YWxpY2U6c2VjcmV0", headers.getFirst("Authorization"));
         } else if ("oauth2".equals(authType)) {
           assertEquals("Bearer test-token", headers.getFirst("Authorization"));
+        } else if ("jwt".equals(authType)) {
+          assertEquals("Bearer test-jwt", headers.getFirst("Authorization"));
         }
       }
     } finally {

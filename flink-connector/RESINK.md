@@ -33,3 +33,25 @@ Shared tests use `utils/CatalogStoreContexts` (test sources), which builds the s
 compiles against every Flink version. **Upstreamable** when upstream adds a 2.3 module.
 
 **Upstreamable:** the `v2.3` module itself, once upstream wants Flink 2.3.
+
+## 2. `auth.type=jwt`
+
+A pre-minted JWT sent as `Authorization: Bearer <jwt>`, with no token server
+(`catalog/JwtTokenProvider`, wired in `GravitinoCatalogManager.buildJwtClient`):
+
+```yaml
+table.catalog-store.gravitino.gravitino.client.auth.type: jwt
+table.catalog-store.gravitino.gravitino.client.jwt.tokenFile: /tokens/<user>.jwt   # read on every request
+# or ...client.jwt.token: <jwt>   (inline; exactly one of the two)
+```
+
+The server verifies the token with its OAuth2 sign key, unchanged. The inline token never appears
+in an error or a log: `GravitinoCatalogManager.toString()` and its "different configuration" error
+now print the client config with passwords, tokens, credentials, secrets and request headers
+replaced by `******` (this redaction also covers upstream's basic and OAuth2 settings).
+
+Not covered: an Iceberg catalog with a REST backend gets the Gravitino auth through
+`toRestAuthProperties`, which maps only `oauth2` and `basic`; a JWT is not passed on. The resink
+stack's Iceberg uses JDBC.
+
+**Upstreamable:** both the `jwt` auth type and the redaction.
