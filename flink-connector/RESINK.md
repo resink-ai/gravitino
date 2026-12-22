@@ -188,7 +188,10 @@ changes, all in `paimon/`:
 
    A secret is read only where Paimon needs it: the JDBC password with `metastore=jdbc`, the keys
    with an S3 warehouse. A value already in the options (from `CREATE CATALOG`) is kept, and
-   credentials Gravitino vends win over the files. A missing file fails `open()` with the catalog,
+   credentials Gravitino vends win over the files: `GravitinoPaimonCatalog.open` applies the vended
+   credentials first and reads a file only for a secret still missing, so a catalog whose
+   credentials are all vended needs no file (until c80503d the files were read first, and a missing
+   one failed `open()` even when vending would have supplied it). A missing file fails `open()` with the catalog,
    the reference and the property named, never the value. Resolved values exist only in the inner
    catalog's options; they are not stored in Gravitino or in the store's descriptor, and not
    logged by the connector.
@@ -209,7 +212,9 @@ reads and writes through the store. Without vending it would need the same resol
 Tests: `TestPaimonSecrets` (tenant rule, reference properties, inline values kept, only needed
 secrets read, missing file, a reference cannot leave the directory), `TestPaimonPropertiesConverter`
 (bypass and references), `TestGravitinoPaimonCatalog` (open resolves into the inner options only;
-the S3 options reach Paimon; a missing file fails open), run in every Flink version module.
+the S3 options reach Paimon; a missing file fails open; vended credentials with no file, vended
+credentials winning over files, files filling only what vending left out), run in every Flink
+version module.
 
 **Upstreamable:** items 1 and 2 (a `paimon-s3` warehouse fails upstream the same way, and the
 dropped bypass properties are an upstream gap). Item 3 is resink only.

@@ -44,9 +44,11 @@ import org.apache.gravitino.storage.S3Properties;
  *
  * <p>A secret is needed only where Paimon uses it: the JDBC password with {@code metastore=jdbc},
  * the S3 keys with an {@code s3://} or {@code s3a://} warehouse. A value already in the options (a
- * {@code CREATE CATALOG} that gives it) is kept. A needed secret whose file is missing fails with
- * the name of the reference and of the option. Resolved values go only to the inner Paimon
- * catalog's options: they are never stored in Gravitino or in the catalog store, and never logged.
+ * {@code CREATE CATALOG} that gives it, or a credential Gravitino vends, which {@link
+ * GravitinoPaimonCatalog#open()} applies first) is kept, so no file is read for it. A needed secret
+ * whose file is missing fails with the name of the reference and of the option. Resolved values go
+ * only to the inner Paimon catalog's options: they are never stored in Gravitino or in the catalog
+ * store, and never logged.
  */
 final class PaimonSecrets {
 

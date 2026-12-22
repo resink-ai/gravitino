@@ -147,12 +147,7 @@ public abstract class GravitinoPaimonCatalog extends BaseCatalog {
       return;
     }
     Map<String, String> paimonOptions = PropertyUtils.withoutInternalOptions(mutableOptions);
-    try {
-      PaimonSecrets.resolve(paimonOptions, ResinkSecrets.secretsDir());
-    } catch (IllegalArgumentException | IllegalStateException e) {
-      throw new CatalogException("Paimon catalog '" + getName() + "': " + e.getMessage());
-    }
-    Configuration hadoopConf = PropertyUtils.extractHadoopConfiguration(paimonOptions);
+    // Resink fork: vended credentials first; the secrets files fill only what is still missing.
     try {
       CredentialPropertyUtils.applyPaimonCredentials(
           CredentialPropertyUtils.getCredentials(catalog()), paimonOptions);
@@ -163,6 +158,12 @@ public abstract class GravitinoPaimonCatalog extends BaseCatalog {
           getName(),
           e);
     }
+    try {
+      PaimonSecrets.resolve(paimonOptions, ResinkSecrets.secretsDir());
+    } catch (IllegalArgumentException | IllegalStateException e) {
+      throw new CatalogException("Paimon catalog '" + getName() + "': " + e.getMessage());
+    }
+    Configuration hadoopConf = PropertyUtils.extractHadoopConfiguration(paimonOptions);
     movePaimonStorageOptionsToConf(paimonOptions, hadoopConf);
     copyOssOptionsBackToPaimonOptions(hadoopConf, paimonOptions);
     copyS3OptionsBackToPaimonOptions(hadoopConf, paimonOptions);
