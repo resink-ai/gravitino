@@ -27,7 +27,7 @@ import org.apache.flink.configuration.Configuration;
 import org.apache.flink.configuration.ReadableConfig;
 import org.apache.flink.table.factories.CatalogStoreFactory;
 import org.apache.flink.table.factories.FactoryUtil;
-import org.apache.flink.table.factories.TableFactoryUtil;
+import org.apache.gravitino.flink.connector.utils.CatalogStoreContexts;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
@@ -62,8 +62,7 @@ public class TestGravitinoFlinkConfig {
 
   private Map<String, String> extractGrivitinoClientConfig(Configuration configuration) {
     CatalogStoreFactory.Context context =
-        TableFactoryUtil.buildCatalogStoreFactoryContext(
-            configuration, this.getClass().getClassLoader());
+        CatalogStoreContexts.build(configuration, this.getClass().getClassLoader());
 
     FactoryUtil.FactoryHelper<CatalogStoreFactory> factoryHelper =
         createCatalogStoreFactoryHelper(new GravitinoCatalogStoreFactory(), context);

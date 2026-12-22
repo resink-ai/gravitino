@@ -21,14 +21,30 @@ package org.apache.gravitino.flink.connector.iceberg;
 
 import com.google.common.collect.ImmutableMap;
 import java.util.Map;
+import org.apache.flink.table.catalog.Catalog;
 import org.apache.flink.table.catalog.CommonCatalogOptions;
+import org.apache.gravitino.flink.connector.PartitionConverter;
+import org.apache.gravitino.flink.connector.SchemaAndTablePropertiesConverter;
+import org.apache.gravitino.flink.connector.catalog.GravitinoCatalogManager;
 import org.apache.iceberg.rest.auth.AuthProperties;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
 class TestGravitinoIcebergCatalogFactory {
 
-  private final GravitinoIcebergCatalogFactory factory = new GravitinoIcebergCatalogFactory();
+  private final GravitinoIcebergCatalogFactory factory =
+      new GravitinoIcebergCatalogFactory() {
+        @Override
+        protected Catalog newCatalog(
+            String catalogName,
+            String defaultDatabase,
+            SchemaAndTablePropertiesConverter schemaAndTablePropertiesConverter,
+            PartitionConverter partitionConverter,
+            Map<String, String> catalogOptions,
+            Map<String, String> icebergCatalogProperties) {
+          throw new UnsupportedOperationException("not exercised by this test");
+        }
+      };
 
   @Test
   void testJdbcBackendTranslatedToCatalogImpl() {
@@ -61,6 +77,20 @@ class TestGravitinoIcebergCatalogFactory {
         "jdbc:mysql://localhost:3306/gravitino",
         result.get(IcebergPropertiesConstants.ICEBERG_CATALOG_URI));
     Assertions.assertEquals("iceberg", result.get(CommonCatalogOptions.CATALOG_TYPE.key()));
+  }
+
+  @Test
+  void testStoreBindingDoesNotReachTheIcebergCatalog() {
+    Map<String, String> options =
+        ImmutableMap.of(
+            IcebergPropertiesConstants.ICEBERG_CATALOG_TYPE,
+            IcebergPropertiesConstants.ICEBERG_CATALOG_BACKEND_JDBC,
+            GravitinoCatalogManager.MANAGER_ID_OPTION,
+            "some-manager");
+
+    Map<String, String> result = factory.toIcebergCatalogOptions(options);
+
+    Assertions.assertFalse(result.containsKey(GravitinoCatalogManager.MANAGER_ID_OPTION));
   }
 
   @Test

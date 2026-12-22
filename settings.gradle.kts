@@ -46,6 +46,7 @@ include(
 include("catalogs:catalog-fileset")
 include("catalogs:catalog-kafka")
 include("catalogs:catalog-fluss")
+include("catalogs:catalog-flink") // resink fork: Flink objects (connector tables, views)
 include("catalogs:catalog-fluss-guard")
 include("catalogs:catalog-model")
 
@@ -93,22 +94,21 @@ if (scalaVersion == "2.12") {
   // flink only support scala 2.12
   include("flink-connector:flink-common")
   include(
-    "flink-connector:flink-1.18",
-    "flink-connector:flink-runtime-1.18",
     "flink-connector:flink-1.19",
     "flink-connector:flink-runtime-1.19",
     "flink-connector:flink-1.20",
     "flink-connector:flink-runtime-1.20"
   )
-  project(":flink-connector:flink-1.18").projectDir = file("flink-connector/v1.18/flink")
-  project(":flink-connector:flink-runtime-1.18").projectDir =
-    file("flink-connector/v1.18/flink-runtime")
   project(":flink-connector:flink-1.19").projectDir = file("flink-connector/v1.19/flink")
   project(":flink-connector:flink-runtime-1.19").projectDir =
     file("flink-connector/v1.19/flink-runtime")
   project(":flink-connector:flink-1.20").projectDir = file("flink-connector/v1.20/flink")
   project(":flink-connector:flink-runtime-1.20").projectDir =
     file("flink-connector/v1.20/flink-runtime")
+  // Flink 2.3 (resink fork): port of upstream main's v2.2 module, see flink-connector/RESINK.md
+  include("flink-connector:flink-2.3", "flink-connector:flink-runtime-2.3")
+  project(":flink-connector:flink-2.3").projectDir = file("flink-connector/v2.3/flink")
+  project(":flink-connector:flink-runtime-2.3").projectDir = file("flink-connector/v2.3/flink-runtime")
 }
 include("spark-connector:spark-3.3", "spark-connector:spark-runtime-3.3")
 project(":spark-connector:spark-3.3").projectDir = file("spark-connector/v3.3/spark")

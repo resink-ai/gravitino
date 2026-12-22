@@ -123,6 +123,13 @@ iceberg4flink120 = "1.11.0"
 paimon4flink18 = "1.2.0"
 paimon4flink119 = "1.2.0"
 paimon4flink120 = "1.2.0"
+# Flink 2.3 connector (resink fork; ported from upstream main's v2.2 module)
+flink23 = "2.3.0"
+iceberg4flink23 = "1.12.0"
+paimon4flink23 = "1.4.1"
+flinkjdbc23 = "4.1.0-2.2"
+flinkHive21 = "3.0.0-1.20"
+openlineageSqlJava = "1.52.0"
 # cglib upgraded from 2. to 3.3.0 for Java 17 compatibility.
 # Explicit ASM dependency (9.8) is required due to cglib's internal use and Java 17 module system.
 cglib = "3.3.0"
@@ -357,6 +364,11 @@ flinkjdbc = {group='org.apache.flink',name='flink-connector-jdbc', version.ref='
 flinkjdbc18 = {group='org.apache.flink',name='flink-connector-jdbc', version.ref='flinkjdbc18'}
 flinkjdbc119 = {group='org.apache.flink',name='flink-connector-jdbc', version.ref='flinkjdbc119'}
 flinkjdbc120 = {group='org.apache.flink',name='flink-connector-jdbc', version.ref='flinkjdbc120'}
+flinkjdbc23-core = {group='org.apache.flink',name='flink-connector-jdbc-core', version.ref='flinkjdbc23'}
+flinkjdbc23-mysql = {group='org.apache.flink',name='flink-connector-jdbc-mysql', version.ref='flinkjdbc23'}
+flinkjdbc23-postgres = {group='org.apache.flink',name='flink-connector-jdbc-postgres', version.ref='flinkjdbc23'}
+flinkHive21 = {group='org.apache.flink',name='flink-connector-hive_2.12', version.ref='flinkHive21'}
+openlineageSqlJava = {group='io.openlineage',name='openlineage-sql-java', version.ref='openlineageSqlJava'}
 concurrent-trees = { group = "com.googlecode.concurrent-trees", name = "concurrent-trees", version.ref = "concurrent-trees" }
 jcasbin = { group='org.casbin', name='jcasbin', version.ref="jcasbin" }
 openlineage-java= { group = "io.openlineage", name = "openlineage-java", version.ref = "openlineage" }

@@ -33,6 +33,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import javax.annotation.Nullable;
 import org.apache.flink.table.catalog.AbstractCatalog;
 import org.apache.flink.table.catalog.CatalogBaseTable;
 import org.apache.flink.table.catalog.CatalogDatabase;
@@ -46,6 +47,7 @@ import org.apache.flink.table.catalog.ObjectPath;
 import org.apache.flink.table.catalog.ResolvedCatalogBaseTable;
 import org.apache.flink.table.catalog.ResolvedCatalogView;
 import org.apache.flink.table.catalog.UniqueConstraint;
+import org.apache.flink.table.catalog.WatermarkSpec;
 import org.apache.flink.table.catalog.exceptions.CatalogException;
 import org.apache.flink.table.catalog.exceptions.DatabaseAlreadyExistException;
 import org.apache.flink.table.catalog.exceptions.DatabaseNotEmptyException;
@@ -63,6 +65,7 @@ import org.apache.flink.table.catalog.stats.CatalogColumnStatistics;
 import org.apache.flink.table.catalog.stats.CatalogTableStatistics;
 import org.apache.flink.table.expressions.Expression;
 import org.apache.flink.table.types.DataType;
+import org.apache.flink.table.types.logical.LogicalType;
 import org.apache.gravitino.Catalog;
 import org.apache.gravitino.NameIdentifier;
 import org.apache.gravitino.Namespace;
@@ -80,7 +83,7 @@ import org.apache.gravitino.exceptions.ViewAlreadyExistsException;
 import org.apache.gravitino.flink.connector.PartitionConverter;
 import org.apache.gravitino.flink.connector.SchemaAndTablePropertiesConverter;
 import org.apache.gravitino.flink.connector.utils.CatalogCompat;
-import org.apache.gravitino.flink.connector.utils.DefaultCatalogCompat;
+import org.apache.gravitino.flink.connector.utils.PropertyUtils;
 import org.apache.gravitino.flink.connector.utils.TableUtils;
 import org.apache.gravitino.flink.connector.utils.TypeUtils;
 import org.apache.gravitino.rel.Column;
@@ -114,6 +117,8 @@ public abstract class BaseCatalog extends AbstractCatalog {
   private final PartitionConverter partitionConverter;
   private final Map<String, String> catalogOptions;
 
+  private volatile LoadedCatalog loadedCatalog;
+
   protected BaseCatalog(
       String catalogName,
       Map<String, String> catalogOptions,
@@ -127,6 +132,18 @@ public abstract class BaseCatalog extends AbstractCatalog {
   }
 
   protected abstract AbstractCatalog realCatalog();
+
+  /**
+   * Converts a Flink logical type to a Gravitino type. Subclasses may override this to special-case
+   * types whose default mapping does not fit a particular catalog (e.g. Oracle has no pure date
+   * type, so its catalog maps Flink's {@code DATE} to a Gravitino timestamp instead).
+   *
+   * @param logicalType the Flink logical type
+   * @return the corresponding Gravitino type
+   */
+  protected Type toGravitinoType(LogicalType logicalType) {
+    return TypeUtils.toGravitinoType(logicalType);
+  }
 
   /**
    * Converts a Gravitino type to a Flink type, allowing catalog-specific native type mappings.
@@ -158,8 +175,10 @@ public abstract class BaseCatalog extends AbstractCatalog {
       throws DatabaseNotExistException, CatalogException {
     try {
       Schema schema = catalog().asSchemas().loadSchema(databaseName);
+      Map<String, String> schemaProperties =
+          PropertyUtils.propertiesWithSecrets(schema.properties(), null);
       Map<String, String> properties =
-          schemaAndTablePropertiesConverter.toFlinkDatabaseProperties(schema.properties());
+          schemaAndTablePropertiesConverter.toFlinkDatabaseProperties(schemaProperties);
       return new CatalogDatabaseImpl(properties, schema.comment());
     } catch (NoSuchSchemaException e) {
       throw new DatabaseNotExistException(catalogName(), databaseName);
@@ -265,13 +284,10 @@ public abstract class BaseCatalog extends AbstractCatalog {
     try {
       Table table = catalog().asTableCatalog().loadTable(ident);
       return toFlinkTable(table, tablePath);
-    } catch (NoSuchTableException e) {
-      // Fall through to check views.
+    } catch (NoSuchTableException | NoSuchSchemaException e) {
+      // Fall through to check views. A missing schema means the table does not exist.
     } catch (ForbiddenException e) {
-      // Flink/Calcite speculatively probes tables during multi-part identifier resolution.
-      // Treat authorization failure as table-not-exist to allow Calcite to fall back to
-      // alternative resolution paths (e.g., treating the name as a schema).
-      throw new TableNotExistException(catalogName(), tablePath, e);
+      throw new CatalogException(e);
     } catch (CatalogException e) {
       throw e;
     } catch (Exception e) {
@@ -291,7 +307,7 @@ public abstract class BaseCatalog extends AbstractCatalog {
         return true;
       }
     } catch (ForbiddenException e) {
-      return false;
+      throw new CatalogException(e);
     } catch (Exception e) {
       throw new CatalogException(e);
     }
@@ -413,9 +429,10 @@ public abstract class BaseCatalog extends AbstractCatalog {
         NameIdentifier.of(tablePath.getDatabaseName(), tablePath.getObjectName());
 
     ResolvedCatalogBaseTable<?> resolvedTable = (ResolvedCatalogBaseTable<?>) table;
+    rejectUnsupportedSchemaElements(resolvedTable);
     Column[] columns =
         resolvedTable.getResolvedSchema().getColumns().stream()
-            .map(BaseCatalog::toGravitinoColumn)
+            .map(this::toGravitinoColumn)
             .toArray(Column[]::new);
     String comment = table.getComment();
     Map<String, String> flinkOptions = table.getOptions();
@@ -794,10 +811,12 @@ public abstract class BaseCatalog extends AbstractCatalog {
     org.apache.flink.table.api.Schema.Builder builder = buildSchemaFromColumns(table.columns());
     Optional<List<String>> flinkPrimaryKey = getFlinkPrimaryKey(table);
     flinkPrimaryKey.ifPresent(builder::primaryKey);
+    Map<String, String> tableProperties =
+        PropertyUtils.propertiesWithSecrets(table.properties(), null);
     Map<String, String> flinkTableProperties =
         new HashMap<>(
             schemaAndTablePropertiesConverter.toFlinkTableProperties(
-                catalogOptions, table.properties(), tablePath));
+                catalogOptions, tableProperties, tablePath));
     flinkTableProperties.putAll(fromGravitinoDistribution(table.distribution()));
     List<String> partitionKeys = partitionConverter.toFlinkPartitionKeys(table.partitioning());
     CatalogTable baseTable =
@@ -827,7 +846,18 @@ public abstract class BaseCatalog extends AbstractCatalog {
     return table;
   }
 
-  protected CatalogTable newCatalogTable(
+  /**
+   * Create a {@link CatalogTable} using this catalog's Flink version's constructor and behavior.
+   * Public so version-independent test/integration-test code can build fixtures without knowing
+   * which Flink minor is active.
+   *
+   * @param schema table schema
+   * @param comment table comment
+   * @param partitionKeys partition column names
+   * @param options table options
+   * @return a version-compatible catalog table
+   */
+  public CatalogTable newCatalogTable(
       org.apache.flink.table.api.Schema schema,
       String comment,
       List<String> partitionKeys,
@@ -835,11 +865,9 @@ public abstract class BaseCatalog extends AbstractCatalog {
     return catalogCompat().createCatalogTable(schema, comment, partitionKeys, options);
   }
 
-  protected CatalogCompat catalogCompat() {
-    // Versioned catalog entry classes override this hook when the Flink minor has a different
-    // catalog/table API path.
-    return DefaultCatalogCompat.INSTANCE;
-  }
+  // Every concrete, version-specific catalog entry class overrides this hook because the
+  // catalog/table API differs per Flink minor; there is no version-agnostic default.
+  protected abstract CatalogCompat catalogCompat();
 
   private static Optional<List<String>> getFlinkPrimaryKey(Table table) {
     List<Index> primaryKeyList =
@@ -865,10 +893,72 @@ public abstract class BaseCatalog extends AbstractCatalog {
     return Optional.of(primaryKeyFieldList);
   }
 
-  private static Column toGravitinoColumn(org.apache.flink.table.catalog.Column column) {
+  /**
+   * Returns whether this catalog can store a table as a Flink generic table, which serializes the
+   * full Flink schema, including computed columns, metadata columns and watermarks, into {@code
+   * flink.*} properties. Only the Hive catalog can.
+   *
+   * @return true if generic tables are supported, false by default
+   */
+  protected boolean supportsGenericTables() {
+    return false;
+  }
+
+  /**
+   * Rejects computed columns, metadata columns and watermarks, which the Gravitino column model
+   * cannot represent. Storing them anyway would turn each such column into a plain physical column
+   * and drop the watermark, without any error. This path serves Paimon, Iceberg and JDBC tables,
+   * and Hive tables with {@code 'connector'='hive'}.
+   *
+   * @param resolvedTable the resolved create-table request
+   */
+  private void rejectUnsupportedSchemaElements(ResolvedCatalogBaseTable<?> resolvedTable) {
+    for (org.apache.flink.table.catalog.Column column :
+        resolvedTable.getResolvedSchema().getColumns()) {
+      rejectUnsupportedColumn(column);
+    }
+    List<WatermarkSpec> watermarks = resolvedTable.getResolvedSchema().getWatermarkSpecs();
+    if (!watermarks.isEmpty()) {
+      // Flink allows at most one watermark per table.
+      throw new UnsupportedOperationException(
+          String.format(
+              "The watermark on column '%s' cannot be stored in the Gravitino catalog '%s'.%s",
+              watermarks.get(0).getRowtimeAttribute(), getName(), genericTableAdvice()));
+    }
+  }
+
+  /**
+   * Rejects a computed or metadata column. Shared by createTable and the add-column path of
+   * alterTable.
+   *
+   * @param column the column to validate
+   */
+  private void rejectUnsupportedColumn(org.apache.flink.table.catalog.Column column) {
+    String kind;
+    if (column instanceof org.apache.flink.table.catalog.Column.ComputedColumn) {
+      kind = "computed";
+    } else if (column instanceof org.apache.flink.table.catalog.Column.MetadataColumn) {
+      kind = "metadata";
+    } else {
+      return;
+    }
+    throw new UnsupportedOperationException(
+        String.format(
+            "Column '%s' is a %s column, which cannot be stored in the Gravitino catalog '%s'.%s",
+            column.getName(), kind, getName(), genericTableAdvice()));
+  }
+
+  private String genericTableAdvice() {
+    return supportsGenericTables()
+        ? " To keep it, create the table as a Flink generic table, with a 'connector' other than"
+            + " 'hive'."
+        : "";
+  }
+
+  private Column toGravitinoColumn(org.apache.flink.table.catalog.Column column) {
     return Column.of(
         column.getName(),
-        TypeUtils.toGravitinoType(column.getDataType().getLogicalType()),
+        toGravitinoType(column.getDataType().getLogicalType()),
         column.getComment().orElse(null),
         column.getDataType().getLogicalType().isNullable(),
         false,
@@ -890,17 +980,19 @@ public abstract class BaseCatalog extends AbstractCatalog {
     changes.add(TableChange.deleteColumn(new String[] {change.getColumnName()}, true));
   }
 
-  private static void addColumn(
+  private void addColumn(
       org.apache.flink.table.catalog.TableChange.AddColumn change, List<TableChange> changes) {
+    // ALTER TABLE t ADD b AS a + 1 (or a METADATA column) arrives here as a non-physical column.
+    rejectUnsupportedColumn(change.getColumn());
     changes.add(
         TableChange.addColumn(
             new String[] {change.getColumn().getName()},
-            TypeUtils.toGravitinoType(change.getColumn().getDataType().getLogicalType()),
+            toGravitinoType(change.getColumn().getDataType().getLogicalType()),
             change.getColumn().getComment().orElse(null),
             TableUtils.toGravitinoColumnPosition(change.getPosition())));
   }
 
-  private static void modifyColumn(
+  private void modifyColumn(
       org.apache.flink.table.catalog.TableChange change, List<TableChange> changes) {
     if (change instanceof org.apache.flink.table.catalog.TableChange.ModifyColumnName) {
       org.apache.flink.table.catalog.TableChange.ModifyColumnName modifyColumnName =
@@ -916,7 +1008,7 @@ public abstract class BaseCatalog extends AbstractCatalog {
       changes.add(
           TableChange.updateColumnType(
               new String[] {modifyColumnType.getOldColumn().getName()},
-              TypeUtils.toGravitinoType(modifyColumnType.getNewType().getLogicalType())));
+              toGravitinoType(modifyColumnType.getNewType().getLogicalType())));
     } else if (change instanceof org.apache.flink.table.catalog.TableChange.ModifyColumnPosition) {
       org.apache.flink.table.catalog.TableChange.ModifyColumnPosition modifyColumnPosition =
           (org.apache.flink.table.catalog.TableChange.ModifyColumnPosition) change;
@@ -972,7 +1064,7 @@ public abstract class BaseCatalog extends AbstractCatalog {
   }
 
   @VisibleForTesting
-  static TableChange[] getGravitinoTableChanges(
+  TableChange[] getGravitinoTableChanges(
       List<org.apache.flink.table.catalog.TableChange> tableChanges) {
     List<TableChange> changes = Lists.newArrayList();
     for (org.apache.flink.table.catalog.TableChange change : tableChanges) {
@@ -1028,7 +1120,7 @@ public abstract class BaseCatalog extends AbstractCatalog {
     try {
       View view = catalog().asViewCatalog().loadView(ident);
       return toFlinkView(view);
-    } catch (NoSuchViewException e) {
+    } catch (NoSuchViewException | NoSuchSchemaException e) {
       throw new TableNotExistException(catalogName(), tablePath, e);
     } catch (UnsupportedOperationException e) {
       LOG.debug(
@@ -1073,22 +1165,24 @@ public abstract class BaseCatalog extends AbstractCatalog {
                             "View '%s' in catalog '%s' has no SQL representation for dialects %s",
                             view.name(), catalogName(), dialects)));
 
-    Map<String, String> properties =
-        view.properties() != null
-            ? Collections.unmodifiableMap(view.properties())
-            : Collections.emptyMap();
+    Map<String, String> properties = viewPropertiesWithSecrets(view);
     return CatalogView.of(builder.build(), view.comment(), sql, sql, properties);
   }
 
+  private static Map<String, String> viewPropertiesWithSecrets(View view) {
+    return Collections.unmodifiableMap(
+        PropertyUtils.propertiesWithSecrets(view.properties(), null));
+  }
+
   @VisibleForTesting
-  static ViewChange[] toReplaceViewChange(
+  ViewChange[] toReplaceViewChange(
       CatalogBaseTable existingView, ResolvedCatalogView newView, String dialect) {
     return toReplaceViewChange(
         existingView, newView, buildSqlRepresentation(dialect, newView.getExpandedQuery()));
   }
 
   @VisibleForTesting
-  static ViewChange[] toReplaceViewChange(
+  ViewChange[] toReplaceViewChange(
       CatalogBaseTable existingView,
       ResolvedCatalogView newView,
       Representation[] representations) {
@@ -1099,7 +1193,7 @@ public abstract class BaseCatalog extends AbstractCatalog {
   }
 
   @VisibleForTesting
-  static ViewChange[] toReplaceViewChange(
+  ViewChange[] toReplaceViewChange(
       List<org.apache.flink.table.catalog.TableChange> tableChanges,
       ResolvedCatalogView newView,
       String dialect) {
@@ -1108,7 +1202,7 @@ public abstract class BaseCatalog extends AbstractCatalog {
   }
 
   @VisibleForTesting
-  static ViewChange[] toReplaceViewChange(
+  ViewChange[] toReplaceViewChange(
       List<org.apache.flink.table.catalog.TableChange> tableChanges,
       ResolvedCatalogView newView,
       Representation[] representations) {
@@ -1141,9 +1235,9 @@ public abstract class BaseCatalog extends AbstractCatalog {
     return changes.toArray(new ViewChange[0]);
   }
 
-  private static Column[] toGravitinoColumns(ResolvedCatalogView view) {
+  private Column[] toGravitinoColumns(ResolvedCatalogView view) {
     return view.getResolvedSchema().getColumns().stream()
-        .map(BaseCatalog::toGravitinoColumn)
+        .map(this::toGravitinoColumn)
         .toArray(Column[]::new);
   }
 
@@ -1190,8 +1284,42 @@ public abstract class BaseCatalog extends AbstractCatalog {
     };
   }
 
+  /**
+   * Resolves the manager a catalog uses: the one of the catalog store that loaded it (the option
+   * {@link GravitinoCatalogManager#MANAGER_ID_OPTION}), or the only open manager when the catalog
+   * is not bound to a store.
+   *
+   * @param catalogOptions the Flink catalog options
+   * @return the manager
+   */
+  public static GravitinoCatalogManager catalogManager(
+      @Nullable Map<String, String> catalogOptions) {
+    String managerId =
+        catalogOptions == null
+            ? null
+            : catalogOptions.get(GravitinoCatalogManager.MANAGER_ID_OPTION);
+    return managerId == null
+        ? GravitinoCatalogManager.get()
+        : GravitinoCatalogManager.forId(managerId);
+  }
+
   protected Catalog catalog() {
-    return GravitinoCatalogManager.get().getGravitinoCatalogInfo(getName());
+    // The Gravitino client has no catalog cache and Flink calls catalog() before nearly every
+    // schema or table request, so load the catalog once per instance. Load it again when the
+    // manager has been replaced, since the handle keeps using the REST client of the manager
+    // that loaded it.
+    GravitinoCatalogManager manager = catalogManager(catalogOptions);
+    LoadedCatalog loaded = loadedCatalog;
+    if (loaded == null || loaded.manager != manager) {
+      synchronized (this) {
+        loaded = loadedCatalog;
+        if (loaded == null || loaded.manager != manager) {
+          loaded = new LoadedCatalog(manager, manager.getGravitinoCatalogInfo(getName()));
+          loadedCatalog = loaded;
+        }
+      }
+    }
+    return loaded.catalog;
   }
 
   protected String catalogName() {
@@ -1204,5 +1332,16 @@ public abstract class BaseCatalog extends AbstractCatalog {
 
   protected Map<String, String> fromGravitinoDistribution(Distribution distribution) {
     return Collections.emptyMap();
+  }
+
+  /** A Gravitino catalog handle together with the manager that loaded it. */
+  private static final class LoadedCatalog {
+    private final GravitinoCatalogManager manager;
+    private final Catalog catalog;
+
+    private LoadedCatalog(GravitinoCatalogManager manager, Catalog catalog) {
+      this.manager = manager;
+      this.catalog = catalog;
+    }
   }
 }
