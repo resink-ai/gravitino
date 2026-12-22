@@ -66,7 +66,22 @@ public class FakeExternalCatalogFactory implements BaseCatalogFactory {
 
   @Override
   public CatalogPropertiesConverter catalogPropertiesConverter() {
-    throw new UnsupportedOperationException();
+    return new CatalogPropertiesConverter() {
+      @Override
+      public String transformPropertyToGravitinoCatalog(String configKey) {
+        return configKey;
+      }
+
+      @Override
+      public String transformPropertyToFlinkCatalog(String configKey) {
+        return configKey;
+      }
+
+      @Override
+      public String getFlinkCatalogType() {
+        return IDENTIFIER;
+      }
+    };
   }
 
   @Override

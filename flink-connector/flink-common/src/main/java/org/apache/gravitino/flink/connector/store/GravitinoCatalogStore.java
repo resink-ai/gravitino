@@ -20,6 +20,7 @@
 package org.apache.gravitino.flink.connector.store;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -57,8 +58,11 @@ public class GravitinoCatalogStore extends AbstractCatalogStore {
   @Override
   public void storeCatalog(String catalogName, CatalogDescriptor descriptor)
       throws CatalogException {
-    Configuration configuration = descriptor.getConfiguration();
-    Map<String, String> gravitino = configuration.toMap();
+    // An ALTER CATALOG hands back a descriptor this store loaded; its store binding is not a
+    // catalog property.
+    Map<String, String> gravitino =
+        PropertyUtils.withoutInternalOptions(descriptor.getConfiguration().toMap());
+    Configuration configuration = Configuration.fromMap(gravitino);
     BaseCatalogFactory catalogFactory = getCatalogFactory(gravitino);
     Map<String, String> gravitinoProperties =
         catalogFactory.catalogPropertiesConverter().toGravitinoCatalogProperties(configuration);
@@ -106,7 +110,8 @@ public class GravitinoCatalogStore extends AbstractCatalogStore {
           catalogFactory.catalogPropertiesConverter();
       Map<String, String> catalogProperties = propsWithSecrets(catalog);
       Map<String, String> flinkCatalogProperties =
-          catalogPropertiesConverter.toFlinkCatalogProperties(catalogProperties);
+          new HashMap<>(catalogPropertiesConverter.toFlinkCatalogProperties(catalogProperties));
+      bindToThisStore(catalogFactory, flinkCatalogProperties);
       CatalogDescriptor descriptor =
           newCatalogDescriptor(catalogName, Configuration.fromMap(flinkCatalogProperties));
       return Optional.of(descriptor);
@@ -136,6 +141,17 @@ public class GravitinoCatalogStore extends AbstractCatalogStore {
     } catch (ForbiddenException forbidden) {
       // Same rule as getCatalog: a catalog the caller may not use counts as absent.
       return false;
+    }
+  }
+
+  // Binds a catalog built by a Gravitino catalog factory to this store's manager, so it uses this
+  // session's Gravitino client and identity (see GravitinoCatalogManager).
+  private void bindToThisStore(
+      BaseCatalogFactory catalogFactory, Map<String, String> flinkCatalogProperties) {
+    String managerId = gravitinoCatalogManager.id();
+    String type = flinkCatalogProperties.get(CommonCatalogOptions.CATALOG_TYPE.key());
+    if (managerId != null && catalogFactory.factoryIdentifier().equalsIgnoreCase(type)) {
+      flinkCatalogProperties.put(GravitinoCatalogManager.MANAGER_ID_OPTION, managerId);
     }
   }
 

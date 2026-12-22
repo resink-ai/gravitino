@@ -23,6 +23,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.stream.Collectors;
 import javax.annotation.Nullable;
+import org.apache.gravitino.flink.connector.catalog.GravitinoCatalogManager;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.paimon.options.Options;
 import org.apache.paimon.utils.HadoopUtils;
@@ -39,6 +40,20 @@ public class PropertyUtils {
   public static final String HADOOP_PREFIX = "hadoop.";
   public static final String FS_PREFIX = "fs.";
   public static final String DFS_PREFIX = "dfs.";
+
+  /**
+   * Returns a copy of Flink catalog options without the connector's internal options (the store
+   * binding {@link GravitinoCatalogManager#MANAGER_ID_OPTION}). Use it before options are stored in
+   * Gravitino or passed to a native catalog.
+   *
+   * @param options Flink catalog options
+   * @return a mutable copy without internal options
+   */
+  public static Map<String, String> withoutInternalOptions(Map<String, String> options) {
+    Map<String, String> copy = new HashMap<>(options);
+    copy.remove(GravitinoCatalogManager.MANAGER_ID_OPTION);
+    return copy;
+  }
 
   /**
    * Returns a mutable copy of {@code properties}.

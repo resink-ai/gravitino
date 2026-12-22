@@ -20,6 +20,7 @@ package org.apache.gravitino.flink.connector.utils;
 
 import java.util.HashMap;
 import java.util.Map;
+import org.apache.gravitino.flink.connector.catalog.GravitinoCatalogManager;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
@@ -36,6 +37,15 @@ public class TestPropertyUtils {
     Assertions.assertEquals(source, merged);
     merged.put("extra", "x");
     Assertions.assertFalse(source.containsKey("extra"));
+  }
+
+  @Test
+  void testWithoutInternalOptionsDropsTheStoreBinding() {
+    Map<String, String> source =
+        Map.of(GravitinoCatalogManager.MANAGER_ID_OPTION, "id", "warehouse", "file:///w");
+    Map<String, String> result = PropertyUtils.withoutInternalOptions(source);
+    Assertions.assertEquals(Map.of("warehouse", "file:///w"), result);
+    result.put("extra", "x");
   }
 
   @Test

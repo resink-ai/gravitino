@@ -33,6 +33,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import javax.annotation.Nullable;
 import org.apache.flink.table.catalog.AbstractCatalog;
 import org.apache.flink.table.catalog.CatalogBaseTable;
 import org.apache.flink.table.catalog.CatalogDatabase;
@@ -1283,12 +1284,31 @@ public abstract class BaseCatalog extends AbstractCatalog {
     };
   }
 
+  /**
+   * Resolves the manager a catalog uses: the one of the catalog store that loaded it (the option
+   * {@link GravitinoCatalogManager#MANAGER_ID_OPTION}), or the only open manager when the catalog
+   * is not bound to a store.
+   *
+   * @param catalogOptions the Flink catalog options
+   * @return the manager
+   */
+  public static GravitinoCatalogManager catalogManager(
+      @Nullable Map<String, String> catalogOptions) {
+    String managerId =
+        catalogOptions == null
+            ? null
+            : catalogOptions.get(GravitinoCatalogManager.MANAGER_ID_OPTION);
+    return managerId == null
+        ? GravitinoCatalogManager.get()
+        : GravitinoCatalogManager.forId(managerId);
+  }
+
   protected Catalog catalog() {
     // The Gravitino client has no catalog cache and Flink calls catalog() before nearly every
     // schema or table request, so load the catalog once per instance. Load it again when the
-    // shared manager has been replaced, since the handle keeps using the REST client of the
-    // manager that loaded it.
-    GravitinoCatalogManager manager = GravitinoCatalogManager.get();
+    // manager has been replaced, since the handle keeps using the REST client of the manager
+    // that loaded it.
+    GravitinoCatalogManager manager = catalogManager(catalogOptions);
     LoadedCatalog loaded = loadedCatalog;
     if (loaded == null || loaded.manager != manager) {
       synchronized (this) {

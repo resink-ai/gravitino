@@ -41,6 +41,7 @@ import org.apache.gravitino.exceptions.NoSuchCatalogException;
 import org.apache.gravitino.flink.connector.PartitionConverter;
 import org.apache.gravitino.flink.connector.SchemaAndTablePropertiesConverter;
 import org.apache.gravitino.flink.connector.catalog.BaseCatalog;
+import org.apache.gravitino.flink.connector.utils.PropertyUtils;
 
 /**
  * The GravitinoJdbcCatalog class is an implementation of the BaseCatalog class that is used to
@@ -117,7 +118,7 @@ public abstract class GravitinoJdbcCatalog extends BaseCatalog {
     }
     // The inner Flink JDBC catalog connects to its 'default-database' and rejects unknown options,
     // so pass it the connection database instead when the converter tracks one separately.
-    Map<String, String> innerCatalogOptions = new HashMap<>(mutableOptions);
+    Map<String, String> innerCatalogOptions = PropertyUtils.withoutInternalOptions(mutableOptions);
     String connectionDatabase =
         innerCatalogOptions.remove(JdbcPropertiesConstants.GRAVITINO_CONNECTION_DATABASE);
     if (connectionDatabase != null) {

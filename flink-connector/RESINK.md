@@ -65,3 +65,35 @@ opens, Flink asks the store for its own `default_catalog`; upstream maps only
 `contains` returns `false`. A user cannot tell "forbidden" from "missing".
 
 **Upstreamable:** yes (upstream main has the same code).
+
+## 4. One Gravitino client per catalog store, not per JVM
+
+Upstream's `GravitinoCatalogManager` is a JVM singleton. A shared SQL Gateway opens one catalog
+store per session in one JVM, so a second identity failed ("Creating GravitinoCatalogManager with
+different configuration is not supported"), and closing one session closed the client of all the
+others ("GravitinoCatalogManager has not created yet").
+
+Now:
+
+- `GravitinoCatalogStoreFactory.open` creates its own manager (`GravitinoCatalogManager.create`
+  always makes a new one, with its own client and identity) and `close` closes only that one.
+  Open managers are kept in a registry by a random id.
+- `GravitinoCatalogStore.getCatalog` adds the internal option
+  `gravitino.internal.catalog-manager-id` to the descriptors it builds, so a catalog is bound to the
+  store (session) that loaded it. `BaseCatalog.catalogManager(options)` resolves it; the Iceberg
+  factory's REST auth propagation uses the same lookup.
+- The option is never stored in Gravitino (`storeCatalog` drops it) and never reaches a native
+  catalog (`PropertyUtils.withoutInternalOptions` in the Iceberg factory and the Paimon and JDBC
+  catalogs).
+- A catalog without the option (Flink builds a `CREATE CATALOG` catalog from the user's options
+  before the store sees it) uses `GravitinoCatalogManager.get()`, which now means "the only open
+  manager". **Limitation:** with several stores open in one JVM, such a catalog fails with a clear
+  error until it is loaded again from the store (for example in a new session). The resink platform
+  creates catalogs through Gravitino's API, not with Flink `CREATE CATALOG`.
+
+Tests: `TestGravitinoCatalogStoreIdentities` (two identities open at once; closing one session
+while two others keep working; a catalog of a closed store fails clearly; the unbound fallback),
+against `FakeGravitinoServer`, which answers per bearer token and returns 403 for catalogs not
+granted.
+
+**Upstreamable:** yes, the singleton is an upstream limitation for any multi-session gateway.

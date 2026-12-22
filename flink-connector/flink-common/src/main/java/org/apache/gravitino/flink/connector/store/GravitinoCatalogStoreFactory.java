@@ -88,6 +88,8 @@ public class GravitinoCatalogStoreFactory implements CatalogStoreFactory {
         parseSessionCatalogShadowing(
             options.get(GRAVITINO_ENABLE_SESSION_CATALOG_SHADOWING), sessionCatalogSupport);
 
+    // Each store has its own manager (its own Gravitino client and identity): a shared SQL
+    // Gateway opens one store per session, and closing one must not affect the others.
     this.catalogManager =
         GravitinoCatalogManager.create(gravitinoUri, gravitinoName, extractClientConfig(options));
     this.enableSessionCatalogSupport = sessionCatalogSupport;

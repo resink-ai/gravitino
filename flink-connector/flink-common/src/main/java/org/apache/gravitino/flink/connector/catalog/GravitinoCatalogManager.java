@@ -29,6 +29,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.apache.commons.lang3.StringUtils;
@@ -42,14 +44,30 @@ import org.apache.hadoop.security.UserGroupInformation;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-/** GravitinoCatalogManager is used to retrieve catalogs from Apache Gravitino server. */
+/**
+ * GravitinoCatalogManager is used to retrieve catalogs from Apache Gravitino server.
+ *
+ * <p>Resink fork: upstream keeps one manager per JVM. Here each catalog store has its own manager
+ * (its own Gravitino client and identity), so a shared SQL Gateway can serve sessions of several
+ * identities at once, and closing one session leaves the others working. Open managers are kept in
+ * a registry by id; a catalog loaded through a store carries the id in the internal option {@link
+ * #MANAGER_ID_OPTION}.
+ */
 public class GravitinoCatalogManager {
+
+  /**
+   * Internal Flink catalog option that binds a catalog to the manager of the store that loaded it.
+   * Never stored in Gravitino, and removed before options reach a native catalog.
+   */
+  public static final String MANAGER_ID_OPTION = "gravitino.internal.catalog-manager-id";
 
   private static final Logger LOG = LoggerFactory.getLogger(GravitinoCatalogManager.class);
   private static final Pattern SECRET_KEY_PATTERN =
       Pattern.compile("password|secret|token|credential|jaas");
-  private static GravitinoCatalogManager gravitinoCatalogManager;
+  private static final Map<String, GravitinoCatalogManager> OPEN_MANAGERS =
+      new ConcurrentHashMap<>();
 
+  private final String id = UUID.randomUUID().toString();
   private volatile boolean isClosed = false;
   private final GravitinoMetalake metalake;
   private final GravitinoAdminClient gravitinoClient;
@@ -113,8 +131,8 @@ public class GravitinoCatalogManager {
   }
 
   /**
-   * Create GravitinoCatalogManager with Gravitino server uri, metalake name and client properties
-   * map.
+   * Create a GravitinoCatalogManager with Gravitino server uri, metalake name and client properties
+   * map. Each call creates a new manager with its own client; close it when done.
    *
    * @param gravitinoUri Gravitino server uri
    * @param metalakeName Metalake name
@@ -123,44 +141,70 @@ public class GravitinoCatalogManager {
    */
   public static GravitinoCatalogManager create(
       String gravitinoUri, String metalakeName, Map<String, String> gravitinoClientConfig) {
-    if (gravitinoCatalogManager == null) {
-      gravitinoCatalogManager =
-          new GravitinoCatalogManager(gravitinoUri, metalakeName, gravitinoClientConfig);
-    } else {
-      Preconditions.checkState(
-          checkEqual(gravitinoUri, metalakeName, gravitinoClientConfig),
-          String.format(
-              "Creating GravitinoCatalogManager with different configuration is not supported. "
-                  + "Current singleton %s. "
-                  + "Creating with gravitinoUri=%s, metalakeName=%s, gravitinoClientConfig=%s",
-              gravitinoCatalogManager, gravitinoUri, metalakeName, redact(gravitinoClientConfig)));
-    }
-    return gravitinoCatalogManager;
+    GravitinoCatalogManager manager =
+        new GravitinoCatalogManager(gravitinoUri, metalakeName, gravitinoClientConfig);
+    OPEN_MANAGERS.put(manager.id, manager);
+    LOG.info("Created {} ({} open).", manager, OPEN_MANAGERS.size());
+    return manager;
   }
 
   /**
-   * Get GravitinoCatalogManager instance.
+   * Get the only open GravitinoCatalogManager. Used by a catalog that is not bound to a store, such
+   * as one built by {@code CREATE CATALOG} before the store has seen it.
    *
    * @return GravitinoCatalogManager
+   * @throws IllegalStateException if no manager or more than one manager is open
    */
   public static GravitinoCatalogManager get() {
     Preconditions.checkState(
-        gravitinoCatalogManager != null, "GravitinoCatalogManager has not created yet");
+        !OPEN_MANAGERS.isEmpty(), "GravitinoCatalogManager has not created yet");
     Preconditions.checkState(
-        !gravitinoCatalogManager.isClosed, "GravitinoCatalogManager is already closed");
-    return gravitinoCatalogManager;
+        OPEN_MANAGERS.size() == 1,
+        "%s Gravitino catalog stores are open in this JVM, and this catalog is not bound to one"
+            + " (option %s). A catalog created with CREATE CATALOG is bound once it is loaded"
+            + " again from the catalog store, for example in a new session.",
+        OPEN_MANAGERS.size(),
+        MANAGER_ID_OPTION);
+    return OPEN_MANAGERS.values().iterator().next();
+  }
+
+  /**
+   * Get an open GravitinoCatalogManager by its id.
+   *
+   * @param id the manager id, see {@link #id()}
+   * @return GravitinoCatalogManager
+   * @throws IllegalStateException if that manager is closed or unknown
+   */
+  public static GravitinoCatalogManager forId(String id) {
+    GravitinoCatalogManager manager = OPEN_MANAGERS.get(id);
+    Preconditions.checkState(
+        manager != null,
+        "The Gravitino catalog store of this catalog is closed (catalog manager %s)",
+        id);
+    return manager;
+  }
+
+  /**
+   * The id of this manager in the registry of open managers.
+   *
+   * @return the id
+   */
+  public String id() {
+    return id;
   }
 
   /**
    * Close GravitinoCatalogManager.
    *
-   * <p>After close, GravitinoCatalogManager can not be used anymore.
+   * <p>After close, GravitinoCatalogManager can not be used anymore. Other managers are not
+   * affected.
    */
   public void close() {
     if (!isClosed) {
       isClosed = true;
+      OPEN_MANAGERS.remove(id, this);
       gravitinoClient.close();
-      gravitinoCatalogManager = null;
+      LOG.info("Closed {} ({} open).", this, OPEN_MANAGERS.size());
     }
   }
 
@@ -245,7 +289,9 @@ public class GravitinoCatalogManager {
   @Override
   public String toString() {
     return "GravitinoCatalogManager{"
-        + "gravitinoUri='"
+        + "id='"
+        + id
+        + "', gravitinoUri='"
         + gravitinoUri
         + '\''
         + ", metalakeName='"
@@ -254,21 +300,6 @@ public class GravitinoCatalogManager {
         + ", gravitinoClientConfig="
         + redact(gravitinoClientConfig)
         + '}';
-  }
-
-  /**
-   * Check whether the parameters are the same as the configuration of the GravitinoCatalogManager
-   * static variable.
-   *
-   * @param gravitinoUri Gravitino server uri
-   * @param metalakeName Metalake name
-   * @param gravitinoClientConfig Gravitino client properties map
-   */
-  private static boolean checkEqual(
-      String gravitinoUri, String metalakeName, Map<String, String> gravitinoClientConfig) {
-    return gravitinoCatalogManager.gravitinoUri.equals(gravitinoUri)
-        && gravitinoCatalogManager.metalakeName.equals(metalakeName)
-        && gravitinoCatalogManager.gravitinoClientConfig.equals(gravitinoClientConfig);
   }
 
   /**

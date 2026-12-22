@@ -25,6 +25,7 @@ import org.apache.flink.table.catalog.Catalog;
 import org.apache.flink.table.catalog.CommonCatalogOptions;
 import org.apache.gravitino.flink.connector.PartitionConverter;
 import org.apache.gravitino.flink.connector.SchemaAndTablePropertiesConverter;
+import org.apache.gravitino.flink.connector.catalog.GravitinoCatalogManager;
 import org.apache.iceberg.rest.auth.AuthProperties;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -76,6 +77,20 @@ class TestGravitinoIcebergCatalogFactory {
         "jdbc:mysql://localhost:3306/gravitino",
         result.get(IcebergPropertiesConstants.ICEBERG_CATALOG_URI));
     Assertions.assertEquals("iceberg", result.get(CommonCatalogOptions.CATALOG_TYPE.key()));
+  }
+
+  @Test
+  void testStoreBindingDoesNotReachTheIcebergCatalog() {
+    Map<String, String> options =
+        ImmutableMap.of(
+            IcebergPropertiesConstants.ICEBERG_CATALOG_TYPE,
+            IcebergPropertiesConstants.ICEBERG_CATALOG_BACKEND_JDBC,
+            GravitinoCatalogManager.MANAGER_ID_OPTION,
+            "some-manager");
+
+    Map<String, String> result = factory.toIcebergCatalogOptions(options);
+
+    Assertions.assertFalse(result.containsKey(GravitinoCatalogManager.MANAGER_ID_OPTION));
   }
 
   @Test

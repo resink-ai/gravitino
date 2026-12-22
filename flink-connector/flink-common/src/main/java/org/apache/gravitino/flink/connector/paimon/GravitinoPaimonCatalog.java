@@ -145,7 +145,7 @@ public abstract class GravitinoPaimonCatalog extends BaseCatalog {
       super.open();
       return;
     }
-    Map<String, String> paimonOptions = new HashMap<>(mutableOptions);
+    Map<String, String> paimonOptions = PropertyUtils.withoutInternalOptions(mutableOptions);
     Configuration hadoopConf = PropertyUtils.extractHadoopConfiguration(paimonOptions);
     try {
       CredentialPropertyUtils.applyPaimonCredentials(
