@@ -1,0 +1,35 @@
+# Flink connector: what the resink fork changes
+
+The fork's base is Apache Gravitino 1.3.1 (branch `resink`). The published 1.3.1 connector has no
+Flink 2.x build, so the fork takes the connector from upstream `apache/gravitino` main (checked at
+`9d082bb4`, not released yet) and adds a Flink 2.3 module. This file lists every difference from
+upstream main, and which of them could be proposed upstream. The owner decides what is proposed.
+
+## 1. Upstream's 2.x line, plus a `v2.3` module
+
+| Change | Where |
+| --- | --- |
+| `flink-common` replaced by upstream main's | `flink-common/` |
+| `v1.19` and `v1.20` replaced by upstream main's; `v1.18` removed (upstream dropped it, and upstream's `flink-common` no longer compiles against 1.18) | `v1.19/`, `v1.20/`, `settings.gradle.kts`, `.github/workflows/*` |
+| New `v2.3` module: a copy of upstream's `v2.2` with classes renamed `*Flink23`, Flink 2.3.0, `iceberg-flink-runtime-2.3` 1.12.0, `paimon-flink-2.2` 1.4.1 (no Paimon build for Flink 2.3 exists yet), JDBC connector `4.1.0-2.2` | `v2.3/`, `gradle/libs.versions.toml` |
+
+Stubs for gaps between upstream main and the 1.3.1 server and client:
+
+1. **The secrets API.** Upstream overlays plaintext from `SupportsSecrets#getSecrets()` and credential
+   infos (`CredentialInfos`) on masked properties. Gravitino 1.3.1 has neither. In
+   `utils/PropertyUtils`, `propertiesWithSecrets` and `propertiesWithSecretsAndCredentials` keep
+   upstream's signatures and return a mutable copy of the properties; callers pass `null` instead
+   of `entity::supportsSecrets`. Upstream tests of the overlay are removed (`TestPropertyUtils` now
+   tests the stub; secret cases removed from `TestGravitinoCatalogStore`,
+   `TestFlinkGenericTableUtil`, `TestGravitinoPaimonCatalog`, `TestPaimonPropertiesConverter`
+   (DLF), and `FlinkJdbcMysqlCatalogIT` expects the hidden password to be absent, not masked).
+2. **`COSTokenCredential`.** Not in 1.3.1. `GravitinoIcebergCatalog.PATH_SCOPED_TOKEN_PROVIDERS`
+   omits it, and the `cos-token` case is removed from `TestGravitinoIcebergCatalog`.
+
+Both stubs go away when the fork rebases onto a Gravitino release that has these APIs.
+
+Test-only: Flink 2.3 moved `TableFactoryUtil.buildCatalogStoreFactoryContext` to `ApiFactoryUtil`.
+Shared tests use `utils/CatalogStoreContexts` (test sources), which builds the same context and
+compiles against every Flink version. **Upstreamable** when upstream adds a 2.3 module.
+
+**Upstreamable:** the `v2.3` module itself, once upstream wants Flink 2.3.

@@ -81,7 +81,7 @@ jobs:
           ./gradlew test -PskipTests -PtestMode=${{ inputs.test-mode }} -PjdbcBackend=${{ inputs.backend }} -PskipDockerTests=false -PskipWeb=true \
             -x :web:web:test -x :web:integration-test:test -x :web-v2:web:test -x :web-v2:integration-test:test -x :clients:client-python:test \
             -x :flink-connector:flink-common:test \
-            -x :flink-connector:flink-1.18:test -x :flink-connector:flink-runtime-1.18:test \
+            -x :flink-connector:flink-2.3:test -x :flink-connector:flink-runtime-2.3:test \
             -x :flink-connector:flink-1.19:test -x :flink-connector:flink-runtime-1.19:test \
             -x :flink-connector:flink-1.20:test -x :flink-connector:flink-runtime-1.20:test \
             -x :spark-connector:spark-common:test \

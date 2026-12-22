@@ -19,6 +19,7 @@
 package org.apache.gravitino.flink.connector.store;
 
 import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 import static org.mockito.Mockito.mock;
@@ -130,5 +131,19 @@ public class TestGravitinoCatalogStore {
             "Unexpected factory loading error.");
 
     assertSame(expectedFactory, actualFactory);
+  }
+
+  @Test
+  public void testCatalogFactoryForUnknownProviderThrowsException() {
+    RuntimeException exception =
+        assertThrows(
+            RuntimeException.class,
+            () -> gravitinoCatalogStore.catalogFactoryForProvider("jdbc-clickhouse"));
+    assertTrue(
+        exception
+            .getMessage()
+            .contains(
+                "Failed to correctly match the Flink catalog factory for provider jdbc-clickhouse."));
+    assertTrue(exception.getMessage().contains("It may be served by a separate extension jar."));
   }
 }
