@@ -699,6 +699,80 @@ public abstract class TestGravitinoPaimonCatalog {
     Assertions.assertFalse(options.containsValue("sk"));
   }
 
+  /**
+   * Verifies that a workspace catalog whose credentials Gravitino vends opens with no secret file
+   * at all: the vended JDBC login and S3 keys reach Paimon's options.
+   */
+  @Test
+  public void testOpenUsesVendedCredentialsWithoutSecretFiles(@TempDir Path secretsDir) {
+    Map<String, String> options = tenantS3Options();
+    CapturingPaimonCatalog catalog =
+        new CapturingPaimonCatalog(
+            options,
+            catalogWithCredentials(
+                new JdbcCredential("paimon", "vended-pw"),
+                new S3SecretKeyCredential("vended-ak", "vended-sk")));
+
+    withSecretsDir(secretsDir, catalog::open);
+
+    Assertions.assertEquals(
+        "vended-pw", catalog.capturedOptions.get(PaimonConstants.PAIMON_JDBC_PASSWORD));
+    Assertions.assertEquals(
+        "vended-ak", catalog.capturedOptions.get(PaimonConstants.S3_ACCESS_KEY));
+    Assertions.assertEquals(
+        "vended-sk", catalog.capturedOptions.get(PaimonConstants.S3_SECRET_KEY));
+    Assertions.assertFalse(catalog.capturedOptions.containsKey(PaimonSecrets.TENANT));
+    Assertions.assertFalse(options.containsValue("vended-pw"));
+    Assertions.assertFalse(options.containsValue("vended-sk"));
+  }
+
+  /** Verifies that vended credentials win over secret files that are there too. */
+  @Test
+  public void testOpenPrefersVendedCredentialsOverSecretFiles(@TempDir Path secretsDir)
+      throws Exception {
+    Files.write(secretsDir.resolve("paimon_acme_jdbc_password"), "file-pw".getBytes(UTF_8));
+    Files.write(secretsDir.resolve("paimon_acme_s3_access_key_id"), "file-ak".getBytes(UTF_8));
+    Files.write(secretsDir.resolve("paimon_acme_s3_secret_access_key"), "file-sk".getBytes(UTF_8));
+    CapturingPaimonCatalog catalog =
+        new CapturingPaimonCatalog(
+            tenantS3Options(),
+            catalogWithCredentials(
+                new JdbcCredential("paimon", "vended-pw"),
+                new S3SecretKeyCredential("vended-ak", "vended-sk")));
+
+    withSecretsDir(secretsDir, catalog::open);
+
+    Assertions.assertEquals(
+        "vended-pw", catalog.capturedOptions.get(PaimonConstants.PAIMON_JDBC_PASSWORD));
+    Assertions.assertEquals(
+        "vended-ak", catalog.capturedOptions.get(PaimonConstants.S3_ACCESS_KEY));
+    Assertions.assertEquals(
+        "vended-sk", catalog.capturedOptions.get(PaimonConstants.S3_SECRET_KEY));
+  }
+
+  /**
+   * Verifies that the secret files fill only what vending left out: vended S3 keys, the JDBC
+   * password from its file.
+   */
+  @Test
+  public void testOpenFillsFromSecretFilesWhatVendingLeftOut(@TempDir Path secretsDir)
+      throws Exception {
+    Files.write(secretsDir.resolve("paimon_acme_jdbc_password"), "file-pw".getBytes(UTF_8));
+    CapturingPaimonCatalog catalog =
+        new CapturingPaimonCatalog(
+            tenantS3Options(),
+            catalogWithCredentials(new S3SecretKeyCredential("vended-ak", "vended-sk")));
+
+    withSecretsDir(secretsDir, catalog::open);
+
+    Assertions.assertEquals(
+        "file-pw", catalog.capturedOptions.get(PaimonConstants.PAIMON_JDBC_PASSWORD));
+    Assertions.assertEquals(
+        "vended-ak", catalog.capturedOptions.get(PaimonConstants.S3_ACCESS_KEY));
+    Assertions.assertEquals(
+        "vended-sk", catalog.capturedOptions.get(PaimonConstants.S3_SECRET_KEY));
+  }
+
   /** Verifies that a missing secret file fails open with the reference and the catalog named. */
   @Test
   public void testOpenFailsOnMissingSecret(@TempDir Path secretsDir) throws Exception {
