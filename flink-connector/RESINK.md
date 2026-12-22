@@ -55,3 +55,13 @@ Not covered: an Iceberg catalog with a REST backend gets the Gravitino auth thro
 stack's Iceberg uses JDBC.
 
 **Upstreamable:** both the `jwt` auth type and the redaction.
+
+## 3. A forbidden catalog counts as missing
+
+With authorization on, Gravitino answers 403 for a catalog the caller may not use. When a session
+opens, Flink asks the store for its own `default_catalog`; upstream maps only
+`NoSuchCatalogException` to "absent", so every non-admin session fails to open.
+`GravitinoCatalogStore.getCatalog` now also maps `ForbiddenException` to `Optional.empty()`, and
+`contains` returns `false`. A user cannot tell "forbidden" from "missing".
+
+**Upstreamable:** yes (upstream main has the same code).

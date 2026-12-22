@@ -18,6 +18,7 @@
  */
 package org.apache.gravitino.flink.connector.store;
 
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
@@ -31,6 +32,8 @@ import java.util.ServiceConfigurationError;
 import java.util.function.Predicate;
 import org.apache.flink.table.catalog.exceptions.CatalogException;
 import org.apache.flink.table.factories.Factory;
+import org.apache.gravitino.exceptions.ForbiddenException;
+import org.apache.gravitino.exceptions.NoSuchCatalogException;
 import org.apache.gravitino.flink.connector.catalog.BaseCatalogFactory;
 import org.apache.gravitino.flink.connector.catalog.GravitinoCatalogManager;
 import org.junit.Before;
@@ -100,6 +103,36 @@ public class TestGravitinoCatalogStore {
       assertTrue("Expected cause to be RuntimeException", e.getCause() instanceof RuntimeException);
     }
     verify(gravitinoCatalogMockManager).dropCatalog(catalogName);
+  }
+
+  @Test
+  public void testGetCatalog_whenForbidden_countsAsMissing() {
+    // With authorization on, Gravitino answers 403 for a catalog the caller may not use, for
+    // example Flink's own default_catalog, probed when a session opens.
+    when(gravitinoCatalogMockManager.getGravitinoCatalogInfo("default_catalog"))
+        .thenThrow(new ForbiddenException("User 'alice' is not authorized"));
+    assertFalse(gravitinoCatalogStore.getCatalog("default_catalog").isPresent());
+  }
+
+  @Test
+  public void testGetCatalog_whenMissing_isEmpty() {
+    when(gravitinoCatalogMockManager.getGravitinoCatalogInfo("nope"))
+        .thenThrow(new NoSuchCatalogException("Catalog nope does not exist"));
+    assertFalse(gravitinoCatalogStore.getCatalog("nope").isPresent());
+  }
+
+  @Test
+  public void testGetCatalog_otherErrorsStillFail() {
+    when(gravitinoCatalogMockManager.getGravitinoCatalogInfo("broken"))
+        .thenThrow(new RuntimeException("boom"));
+    assertThrows(CatalogException.class, () -> gravitinoCatalogStore.getCatalog("broken"));
+  }
+
+  @Test
+  public void testContains_whenForbidden_isFalse() {
+    when(gravitinoCatalogMockManager.contains("secret_catalog"))
+        .thenThrow(new ForbiddenException("User 'bob' is not authorized"));
+    assertFalse(gravitinoCatalogStore.contains("secret_catalog"));
   }
 
   @Test

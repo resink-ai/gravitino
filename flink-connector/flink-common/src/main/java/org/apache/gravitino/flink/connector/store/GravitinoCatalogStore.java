@@ -36,6 +36,7 @@ import org.apache.flink.table.catalog.exceptions.CatalogException;
 import org.apache.flink.table.factories.Factory;
 import org.apache.flink.util.Preconditions;
 import org.apache.gravitino.Catalog;
+import org.apache.gravitino.exceptions.ForbiddenException;
 import org.apache.gravitino.exceptions.NoSuchCatalogException;
 import org.apache.gravitino.flink.connector.CatalogPropertiesConverter;
 import org.apache.gravitino.flink.connector.catalog.BaseCatalogFactory;
@@ -92,7 +93,8 @@ public class GravitinoCatalogStore extends AbstractCatalogStore {
    * Get a catalog by name.
    *
    * @param catalogName name of the catalog to retrieve
-   * @return the requested catalog or empty if the catalog does not exist
+   * @return the requested catalog, or empty if the catalog does not exist or the caller may not use
+   *     it
    * @throws CatalogException throw a CatalogException when the Catalog cannot be created.
    */
   @Override
@@ -108,7 +110,10 @@ public class GravitinoCatalogStore extends AbstractCatalogStore {
       CatalogDescriptor descriptor =
           newCatalogDescriptor(catalogName, Configuration.fromMap(flinkCatalogProperties));
       return Optional.of(descriptor);
-    } catch (NoSuchCatalogException noSuchCatalogException) {
+    } catch (NoSuchCatalogException | ForbiddenException notVisible) {
+      // With authorization on, Gravitino answers 403 (not 404) for a catalog the caller may not
+      // use, for example Flink's own default_catalog, probed when a session opens. Treat it as
+      // absent, so the caller cannot tell "forbidden" from "missing".
       return Optional.empty();
     } catch (Exception e) {
       throw new CatalogException(String.format("Failed to get the catalog: %s", catalogName), e);
@@ -126,7 +131,12 @@ public class GravitinoCatalogStore extends AbstractCatalogStore {
 
   @Override
   public boolean contains(String catalogName) throws CatalogException {
-    return gravitinoCatalogManager.contains(catalogName);
+    try {
+      return gravitinoCatalogManager.contains(catalogName);
+    } catch (ForbiddenException forbidden) {
+      // Same rule as getCatalog: a catalog the caller may not use counts as absent.
+      return false;
+    }
   }
 
   /**
