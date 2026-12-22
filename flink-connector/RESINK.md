@@ -120,3 +120,43 @@ catalog, with no Gravitino wrapper; tables come from the Fluss coordinator as be
   `CREATE CATALOG` path.
 
 **Resink only** (the `fluss` provider and its secret rule are the fork's).
+
+## 6. The `flink` provider and its connector catalog
+
+A fourth catalog kind for Flink's own objects (connector tables, views). Server side:
+`catalogs/catalog-flink`, provider `flink`; schemas, tables and views live in Gravitino's entity
+store through core's managed operations (like the generic lakehouse catalog), and
+`testConnection` is a no-op. `alterView` applies rename, property and replace changes.
+
+Connector side: `flinkcatalog/` (`gravitino-flink`, SPI in `v2.3` as `*Flink23`). A table is:
+
+| Flink | Gravitino |
+| --- | --- |
+| physical columns | columns (types, nullability, comments) |
+| primary key | a `PRIMARY_KEY` index |
+| options (`connector`, `topic`, ...) | properties, verbatim |
+| watermark | `flink.watermark.rowtime`, `flink.watermark.expr` |
+| computed column | `flink.computed.<col>` = expression |
+| metadata column | `flink.metadata.<col>` = `<type>\|<key>\|<virtual>` |
+| position of a computed or metadata column | `flink.position.<col>` (column order kept; without it, they come last) |
+| partition keys | identity transforms |
+| view | a Gravitino view, SQL in dialect `flink` (upstream `BaseCatalog` view support) |
+
+`listTables` also returns views, as Flink's `Catalog#listTables` contract asks (`SHOW TABLES`
+lists them). `ALTER VIEW ... AS` and `ALTER VIEW ... RENAME TO` go through upstream's
+`BaseCatalog` to the provider's `alterView`. Statistics are answered as unknown. Not supported:
+`ALTER TABLE` of a watermark, computed or metadata column, and comments on computed or metadata
+columns.
+
+Tests: `catalog-flink` `TestFlinkCatalogOperations` (H2 entity store); `v2.3`
+`TestGravitinoFlinkCatalogFlink23` (Flink SQL round trips through an in-memory Gravitino
+catalog), `TestResinkProviderMappingFlink23`.
+
+**Resink only** for now. The provider and the mapping could be proposed upstream as a new catalog
+kind, which is a larger discussion than the other items.
+
+## Not upstreamable as is
+
+- The secrets and `COSTokenCredential` stubs (section 1): they exist only because the base is
+  1.3.1.
+- The `fluss` pass-through (section 5): the `fluss` provider is the fork's.

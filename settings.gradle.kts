@@ -46,6 +46,7 @@ include(
 include("catalogs:catalog-fileset")
 include("catalogs:catalog-kafka")
 include("catalogs:catalog-fluss")
+include("catalogs:catalog-flink") // resink fork: Flink objects (connector tables, views)
 include("catalogs:catalog-fluss-guard")
 include("catalogs:catalog-model")
 

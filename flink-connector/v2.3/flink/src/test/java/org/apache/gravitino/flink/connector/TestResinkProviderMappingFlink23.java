@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-package org.apache.gravitino.flink.connector.fluss;
+package org.apache.gravitino.flink.connector;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -26,19 +26,30 @@ import java.util.stream.Collectors;
 import java.util.stream.StreamSupport;
 import org.apache.flink.table.factories.Factory;
 import org.apache.gravitino.flink.connector.catalog.BaseCatalogFactory;
+import org.apache.gravitino.flink.connector.flinkcatalog.GravitinoFlinkCatalogFactoryFlink23;
+import org.apache.gravitino.flink.connector.fluss.GravitinoFlussCatalogFactory;
 import org.junit.jupiter.api.Test;
 
-/** The Flink 2.3 connector maps the Gravitino provider {@code fluss} to the pass-through. */
-public class TestFlussProviderMappingFlink23 {
+/** The Flink 2.3 connector maps the resink fork's providers to exactly one factory each. */
+public class TestResinkProviderMappingFlink23 {
 
   @Test
-  void testFlussProviderHasExactlyOneFactory() {
+  void testFlussProviderMapsToThePassThrough() {
+    assertEquals(GravitinoFlussCatalogFactory.class, factoryFor("fluss"));
+  }
+
+  @Test
+  void testFlinkProviderMapsToTheFlinkCatalog() {
+    assertEquals(GravitinoFlinkCatalogFactoryFlink23.class, factoryFor("flink"));
+  }
+
+  private static Class<?> factoryFor(String provider) {
     List<Factory> matches =
         StreamSupport.stream(ServiceLoader.load(Factory.class).spliterator(), false)
             .filter(f -> f instanceof BaseCatalogFactory)
-            .filter(f -> "fluss".equals(((BaseCatalogFactory) f).gravitinoCatalogProvider()))
+            .filter(f -> provider.equals(((BaseCatalogFactory) f).gravitinoCatalogProvider()))
             .collect(Collectors.toList());
     assertEquals(1, matches.size(), matches.toString());
-    assertEquals(GravitinoFlussCatalogFactory.class, matches.get(0).getClass());
+    return matches.get(0).getClass();
   }
 }
