@@ -45,6 +45,7 @@ import org.apache.gravitino.flink.connector.PartitionConverter;
 import org.apache.gravitino.flink.connector.SchemaAndTablePropertiesConverter;
 import org.apache.gravitino.flink.connector.catalog.BaseCatalog;
 import org.apache.gravitino.flink.connector.utils.PropertyUtils;
+import org.apache.gravitino.flink.connector.utils.ResinkSecrets;
 import org.apache.gravitino.rel.Dialects;
 import org.apache.gravitino.rel.Representation;
 import org.apache.gravitino.rel.SQLRepresentation;
@@ -146,6 +147,11 @@ public abstract class GravitinoPaimonCatalog extends BaseCatalog {
       return;
     }
     Map<String, String> paimonOptions = PropertyUtils.withoutInternalOptions(mutableOptions);
+    try {
+      PaimonSecrets.resolve(paimonOptions, ResinkSecrets.secretsDir());
+    } catch (IllegalArgumentException | IllegalStateException e) {
+      throw new CatalogException("Paimon catalog '" + getName() + "': " + e.getMessage());
+    }
     Configuration hadoopConf = PropertyUtils.extractHadoopConfiguration(paimonOptions);
     try {
       CredentialPropertyUtils.applyPaimonCredentials(
@@ -159,6 +165,7 @@ public abstract class GravitinoPaimonCatalog extends BaseCatalog {
     }
     movePaimonStorageOptionsToConf(paimonOptions, hadoopConf);
     copyOssOptionsBackToPaimonOptions(hadoopConf, paimonOptions);
+    copyS3OptionsBackToPaimonOptions(hadoopConf, paimonOptions);
     this.paimonCatalog = createInnerCatalog(paimonOptions, hadoopConf);
     super.open();
   }
@@ -228,6 +235,36 @@ public abstract class GravitinoPaimonCatalog extends BaseCatalog {
       if (entry.getKey().startsWith(OSS_OPTION_PREFIX)) {
         paimonOptions.put(entry.getKey(), entry.getValue());
       }
+    }
+  }
+
+  /**
+   * Paimon's S3FileIO ({@code paimon-s3}) reads only the catalog options, never the Hadoop
+   * configuration, and its loader is chosen only when {@code s3.access-key} and {@code
+   * s3.secret-key} are among those options; otherwise Paimon falls back to Hadoop's file systems
+   * and, without {@code hadoop-aws}, finds no file IO for {@code s3://}. So for an S3 warehouse the
+   * endpoint and keys moved above are handed back to the inner catalog's options, as for OSS. They
+   * stay out of this connector's own option map.
+   */
+  @VisibleForTesting
+  static void copyS3OptionsBackToPaimonOptions(
+      Configuration hadoopConf, Map<String, String> paimonOptions) {
+    if (!PaimonSecrets.isS3(paimonOptions.get(PaimonConstants.WAREHOUSE))) {
+      return;
+    }
+    copyBack(hadoopConf, HADOOP_S3_ENDPOINT, paimonOptions, PaimonConstants.S3_ENDPOINT);
+    copyBack(hadoopConf, HADOOP_S3_ACCESS_KEY, paimonOptions, PaimonConstants.S3_ACCESS_KEY);
+    copyBack(hadoopConf, HADOOP_S3_SECRET_KEY, paimonOptions, PaimonConstants.S3_SECRET_KEY);
+  }
+
+  private static void copyBack(
+      Configuration hadoopConf,
+      String hadoopKey,
+      Map<String, String> paimonOptions,
+      String paimonKey) {
+    String value = hadoopConf.get(hadoopKey);
+    if (value != null) {
+      paimonOptions.put(paimonKey, value);
     }
   }
 

@@ -19,16 +19,11 @@
 package org.apache.gravitino.flink.connector.fluss;
 
 import com.google.common.annotations.VisibleForTesting;
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
-import java.util.regex.Pattern;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.flink.configuration.ConfigOption;
 import org.apache.flink.table.catalog.Catalog;
@@ -40,6 +35,7 @@ import org.apache.gravitino.flink.connector.PartitionConverter;
 import org.apache.gravitino.flink.connector.catalog.BaseCatalogFactory;
 import org.apache.gravitino.flink.connector.utils.FactoryUtils;
 import org.apache.gravitino.flink.connector.utils.PropertyUtils;
+import org.apache.gravitino.flink.connector.utils.ResinkSecrets;
 
 /**
  * Pass-through for the resink fork's {@code fluss} provider: the Flink catalog is Fluss's own
@@ -60,25 +56,23 @@ public class GravitinoFlussCatalogFactory implements BaseCatalogFactory {
   public static final String IDENTIFIER = "gravitino-fluss";
 
   /** Environment variable naming the secrets directory, as for the provider. */
-  public static final String SECRETS_DIR_ENV = "RESINK_SECRETS_DIR";
+  public static final String SECRETS_DIR_ENV = ResinkSecrets.SECRETS_DIR_ENV;
 
   /** System property that overrides {@link #SECRETS_DIR_ENV}. */
-  public static final String SECRETS_DIR_PROPERTY = "resink.secrets.dir";
+  public static final String SECRETS_DIR_PROPERTY = ResinkSecrets.SECRETS_DIR_PROPERTY;
 
   /** The secrets directory when neither the property nor the variable is set. */
-  public static final String DEFAULT_SECRETS_DIR = "/run/secrets/resink";
+  public static final String DEFAULT_SECRETS_DIR = ResinkSecrets.DEFAULT_SECRETS_DIR;
 
   private static final String FLUSS_TYPE = "fluss";
   private static final String SASL_PASSWORD = "client.security.sasl.password";
   private static final String SASL_JAAS = "client.security.sasl.jaas.config";
   private static final String REF_PREFIX = "fluss_";
-  // A flat file name: no path separators and no dots, so a reference cannot leave the directory.
-  private static final Pattern REF = Pattern.compile("[A-Za-z0-9_-]{1,100}");
 
   @Override
   public Catalog createCatalog(Context context) {
     FactoryUtils.createCatalogFactoryHelper(this, context);
-    Map<String, String> fluss = flussOptions(context.getOptions(), secretsDir());
+    Map<String, String> fluss = flussOptions(context.getOptions(), ResinkSecrets.secretsDir());
     return FactoryUtil.createCatalog(
         context.getName(), fluss, context.getConfiguration(), context.getClassLoader());
   }
@@ -112,32 +106,11 @@ public class GravitinoFlussCatalogFactory implements BaseCatalogFactory {
       fluss.put(FlussPropertiesConverter.SASL_USERNAME, user);
     }
     if (ref != null) {
-      fluss.put(SASL_PASSWORD, resolve(secretsDir, ref));
+      fluss.put(
+          SASL_PASSWORD,
+          ResinkSecrets.read(secretsDir, ref, FlussPropertiesConverter.SASL_PASSWORD_REF));
     }
     return fluss;
-  }
-
-  private static Path secretsDir() {
-    String dir = System.getProperty(SECRETS_DIR_PROPERTY);
-    if (StringUtils.isEmpty(dir)) {
-      dir = System.getenv(SECRETS_DIR_ENV);
-    }
-    return Paths.get(StringUtils.isEmpty(dir) ? DEFAULT_SECRETS_DIR : dir);
-  }
-
-  // The password named by the reference. The error never contains the content of a secret.
-  private static String resolve(Path dir, String ref) {
-    if (!REF.matcher(ref).matches()) {
-      throw new IllegalArgumentException(
-          FlussPropertiesConverter.SASL_PASSWORD_REF
-              + " must be a plain name of letters, digits, '_' and '-'");
-    }
-    try {
-      return new String(Files.readAllBytes(dir.resolve(ref)), StandardCharsets.UTF_8).trim();
-    } catch (IOException e) {
-      throw new IllegalStateException(
-          "the secret '" + ref + "' cannot be read (is the reference right and the file mounted?)");
-    }
   }
 
   @Override
