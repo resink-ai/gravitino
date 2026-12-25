@@ -268,6 +268,7 @@ public class FlussCatalogOperations implements CatalogOperations, SupportsSchema
   @Override
   public void close() {
     closeConnection(true);
+    FlussProviders.removeOwn(getClass().getClassLoader());
   }
 
   private static <T> T get(CompletableFuture<T> f) throws Exception {

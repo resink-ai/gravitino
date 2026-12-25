@@ -39,6 +39,7 @@ import org.apache.gravitino.NameIdentifier;
 import org.apache.gravitino.Namespace;
 import org.apache.gravitino.SchemaChange;
 import org.apache.gravitino.catalog.lakehouse.paimon.ops.PaimonCatalogOps;
+import org.apache.gravitino.catalog.lakehouse.paimon.utils.PaimonPluginLoaders;
 import org.apache.gravitino.catalog.lakehouse.paimon.utils.TableOpsUtils;
 import org.apache.gravitino.connector.CatalogInfo;
 import org.apache.gravitino.connector.CatalogOperations;
@@ -564,6 +565,8 @@ public class PaimonCatalogOperations
     if (paimonCatalogOps != null) {
       try {
         paimonCatalogOps.close();
+        // The file system plugins first: their threads hold this catalog's class loader.
+        PaimonPluginLoaders.release(this.getClass().getClassLoader());
         ClassLoaderResourceCleanerUtils.closeClassLoaderResource(this.getClass().getClassLoader());
       } catch (Exception e) {
         throw new RuntimeException(e);
